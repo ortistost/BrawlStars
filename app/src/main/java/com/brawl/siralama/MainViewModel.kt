@@ -28,6 +28,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var comparing by mutableStateOf(false)
         private set
+    /** Ülke Gücü ekranı açık mı; sekme ve yön geri dönünce korunur. */
+    var power by mutableStateOf(false)
+        private set
+    var powerAverage by mutableStateOf(false)
+    var powerDescending by mutableStateOf(true)
     var players by mutableStateOf<List<Player>>(emptyList())
         private set
     var loading by mutableStateOf(false)
@@ -78,6 +83,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Tek bir bölgenin (ya da Global'in) sıralamasını açar. */
     fun open(region: Region, refresh: Boolean = false) {
         reset(refresh)
+        comparing = false
         selected = region
         val key = readKey() ?: return
         val proxy = useProxy
@@ -105,10 +111,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch { loadAll(key, proxy) }
     }
 
+    fun openPower() {
+        power = true
+    }
+
+    /** Bölge ekranında, 254 bölge içindeki sırayı görmek için hepsini indirir. */
+    fun loadStats() {
+        if (scanning) return
+        val key = readKey() ?: return
+        val proxy = useProxy
+        job = viewModelScope.launch { loadAll(key, proxy) }
+    }
+
     fun back() {
-        job?.cancel()
-        selected = null
-        comparing = false
+        when {
+            selected != null -> {
+                job?.cancel()
+                selected = null
+                if (power) openCompare()
+            }
+            power -> power = false
+            else -> {
+                job?.cancel()
+                comparing = false
+            }
+        }
     }
 
     private fun reset(refresh: Boolean) {
@@ -139,6 +166,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun loadAll(key: String, proxy: Boolean) {
         val missing = REGIONS.filter { it.code !in boards }
         scanned = REGIONS.size - missing.size
+        scanFailed = 0
+        scanError = null
         scanning = true
         val limiter = Semaphore(6)
         coroutineScope {

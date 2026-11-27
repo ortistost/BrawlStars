@@ -2,15 +2,34 @@ name: APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: apk
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+      - name: Sabit imza (sadece ilk seferde oluşturulur)
+        run: |
+          if [ ! -f app/imza.keystore ]; then
+            keytool -genkeypair -keystore app/imza.keystore -storetype PKCS12 \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=BrawlSiralama"
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add -f app/imza.keystore
+            git commit -m "Sabit imza anahtari"
+            git pull --rebase
+            git push
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlin.math.roundToLong
 
 private const val MODE_TOP200 = 0
 private const val MODE_FIRST = 1
@@ -51,7 +52,7 @@ private fun NumberField(value: String, label: String, max: Int, onChange: (Strin
 
 /** Filtre düğmelerini çizer, gösterilecek sıra aralığını döndürür (sayı eksikse null). */
 @Composable
-private fun rankFilter(max: Int, showAll: Boolean): IntRange? {
+fun rankFilter(max: Int, showAll: Boolean): IntRange? {
     var mode by rememberSaveable { mutableStateOf(if (showAll) MODE_ALL else MODE_TOP200) }
     var first by rememberSaveable { mutableStateOf("10") }
     var one by rememberSaveable { mutableStateOf("100") }
@@ -98,7 +99,7 @@ private fun rankFilter(max: Int, showAll: Boolean): IntRange? {
 }
 
 @Composable
-private fun Header(title: String, onBack: () -> Unit, onRefresh: () -> Unit) {
+fun Header(title: String, onBack: () -> Unit, onRefresh: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onBack) { Text("← Geri") }
         Text(
@@ -113,7 +114,7 @@ private fun Header(title: String, onBack: () -> Unit, onRefresh: () -> Unit) {
 }
 
 @Composable
-private fun ScanStatus(vm: MainViewModel) {
+fun ScanStatus(vm: MainViewModel) {
     if (vm.scanning) {
         Text("Bölgeler yükleniyor: ${vm.scanned}/${REGIONS.size}", fontSize = 12.sp)
         LinearProgressIndicator(
@@ -130,11 +131,52 @@ private fun ScanStatus(vm: MainViewModel) {
 }
 
 @Composable
+fun SortButton(descending: Boolean, onToggle: () -> Unit) {
+    OutlinedButton(onClick = onToggle) {
+        Text(if (descending) "↓ Çoktan aza" else "↑ Azdan çoğa")
+    }
+}
+
+/** Tek bölgenin toplam/ortalama kupası ve istenirse 254 bölge içindeki sırası. */
+@Composable
+private fun RegionStats(vm: MainViewModel, region: Region) {
+    if (vm.players.isEmpty()) return
+    val total = vm.players.sumOf { it.trophies.toLong() }
+    val average = total.toDouble() / vm.players.size
+    Text(
+        "Toplam $total · Ortalama ${average.roundToLong()} · ${vm.players.size} oyuncu",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+    )
+    val complete = !vm.scanning && vm.boards.isNotEmpty() &&
+        vm.boards.size + vm.scanFailed >= REGIONS.size
+    when {
+        vm.scanning -> ScanStatus(vm)
+        complete -> {
+            val all = remember(vm.boards) { strengths(vm.boards) }
+            val byTotal = 1 + all.count { it.region != region && it.total > total }
+            val byAverage = 1 + all.count { it.region != region && it.average > average }
+            Text("Toplamda $byTotal. · Ortalamada $byAverage. (${all.size} bölge içinde)", fontSize = 13.sp)
+            ScanStatus(vm)
+        }
+        else -> TextButton(onClick = { vm.loadStats() }) { Text("254 bölge içindeki sırasını göster") }
+    }
+}
+
+@Composable
 fun RankingScreen(vm: MainViewModel, region: Region) {
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Header("${region.en} / ${region.tr}", { vm.back() }, { vm.open(region, refresh = true) })
         val range = rankFilter(max = 200, showAll = false)
-        val shown = if (range == null) emptyList() else vm.players.filter { it.rank in range }
+        var descending by rememberSaveable { mutableStateOf(true) }
+        val listState = rememberLazyListState()
+        val scope = rememberCoroutineScope()
+        val filtered = if (range == null) emptyList() else vm.players.filter { it.rank in range }
+        val shown = if (descending) filtered else filtered.asReversed()
+        SortButton(descending) {
+            descending = !descending
+            scope.launch { listState.scrollToItem(0) }
+        }
 
         // Global'deki oyuncunun bölgesi ve o bölgedeki sırası.
         val homes = remember(vm.players, vm.boards) {
@@ -149,7 +191,7 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
             }
             result
         }
-        if (region == GLOBAL) ScanStatus(vm)
+        if (region == GLOBAL) ScanStatus(vm) else RegionStats(vm, region)
 
         val error = vm.error
         when {
@@ -160,6 +202,7 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
             range == null -> Text("Sayı gir.", modifier = Modifier.padding(top = 24.dp))
             shown.isEmpty() -> Text("Bu aralıkta oyuncu yok.", modifier = Modifier.padding(top = 24.dp))
             else -> LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(top = 6.dp),
             ) {
@@ -175,6 +218,10 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
 /** Her bölgeden tek oyuncu: o bölgenin 1.'si ya da 200.'sü, kupaya göre sıralı. */
 @Composable
 fun CompareScreen(vm: MainViewModel) {
+    if (vm.power) {
+        PowerScreen(vm)
+        return
+    }
     var place by rememberSaveable { mutableStateOf(1) }
     var descending by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
@@ -189,9 +236,10 @@ fun CompareScreen(vm: MainViewModel) {
             FilterChip(selected = place == 1, onClick = { place = 1; toTop() }, label = { Text("1.'ler") })
             FilterChip(selected = place == 200, onClick = { place = 200; toTop() }, label = { Text("200.'ler") })
             Spacer(Modifier.weight(1f))
-            OutlinedButton(onClick = { descending = !descending; toTop() }) {
-                Text(if (descending) "↓ Çoktan aza" else "↑ Azdan çoğa")
-            }
+            SortButton(descending) { descending = !descending; toTop() }
+        }
+        Button(onClick = { vm.openPower() }, modifier = Modifier.fillMaxWidth()) {
+            Text("💪 Ülke Gücü (toplam / ortalama)")
         }
         val range = rankFilter(max = REGIONS.size, showAll = true)
 

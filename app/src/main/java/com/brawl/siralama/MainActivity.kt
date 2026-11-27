@@ -32,13 +32,14 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+    private val clubs: ClubViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF111111))) {
                 Surface(Modifier.fillMaxSize(), color = Color.White) {
-                    Box(Modifier.safeDrawingPadding()) { App(vm) }
+                    Box(Modifier.safeDrawingPadding()) { App(vm, clubs) }
                 }
             }
         }
@@ -46,14 +47,20 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(vm: MainViewModel) {
+private fun App(vm: MainViewModel, clubs: ClubViewModel) {
     // Liste durumu burada tutulur: sıralamadan geri dönünce aynı yerde kalınır.
+    var section by rememberSaveable { mutableStateOf(0) }
+    var showKey by rememberSaveable { mutableStateOf(vm.apiKey.isBlank()) }
     var tab by rememberSaveable { mutableStateOf(2) }
     var query by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     val region = vm.selected
     when {
+        clubs.region != null -> {
+            BackHandler { clubs.back() }
+            ClubScreen(vm, clubs)
+        }
         vm.comparing -> {
             BackHandler { vm.back() }
             CompareScreen(vm)
@@ -63,11 +70,35 @@ private fun App(vm: MainViewModel) {
             RankingScreen(vm, region)
         }
         else -> Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            ApiKeyBar(vm)
-            Button(onClick = { vm.openCompare() }, modifier = Modifier.fillMaxWidth()) {
-                Text("🏆 Bölge kıyaslaması (1.'ler / 200.'ler)")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Toplam Kupa", "Kulüpler", "Karakterler").forEachIndexed { i, label ->
+                    FilterChip(
+                        selected = section == i,
+                        onClick = { section = i },
+                        label = { Text(label, fontSize = 12.sp, maxLines = 1) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-            RegionList(vm, tab, { tab = it }, query, { query = it }, listState)
+            TextButton(onClick = { showKey = !showKey }) {
+                Text(if (showKey) "🔑 API key ▲" else "🔑 API key ▼")
+            }
+            if (showKey) ApiKeyBar(vm)
+            when (section) {
+                0 -> {
+                    Button(onClick = { vm.openCompare() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("🏆 Bölge kıyaslaması (1.'ler / 200.'ler)")
+                    }
+                    RegionList({ vm.open(it) }, tab, { tab = it }, query, { query = it }, listState)
+                }
+                1 -> RegionList(
+                    { clubs.openRegion(vm.apiKey, vm.useProxy, it) },
+                    tab, { tab = it }, query, { query = it }, listState,
+                )
+                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Karakter sıralamaları yakında eklenecek.")
+                }
+            }
         }
     }
 }
@@ -98,7 +129,7 @@ private fun ApiKeyBar(vm: MainViewModel) {
 
 @Composable
 private fun RegionList(
-    vm: MainViewModel,
+    onOpen: (Region) -> Unit,
     tab: Int,
     onTab: (Int) -> Unit,
     query: String,
@@ -151,7 +182,7 @@ private fun RegionList(
                 Row(
                     Modifier.fillMaxWidth()
                         .border(2.dp, Color(0xFF111111), RoundedCornerShape(6.dp))
-                        .clickable { vm.open(region) }
+                        .clickable { onOpen(region) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

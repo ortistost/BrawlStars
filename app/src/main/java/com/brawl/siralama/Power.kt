@@ -65,7 +65,8 @@ fun PowerScreen(vm: MainViewModel) {
             val sorted = if (average) all.sortedByDescending { it.average } else all.sortedByDescending { it.total }
             sorted.mapIndexed { i, s -> (i + 1) to s }
         }
-        val filtered = if (range == null) emptyList() else ranked.filter { it.first in range }
+                val query = regionSearch()
+        val filtered = if (range == null) emptyList() else ranked.filter { it.first in range && matches(it.second.region, query) }
         val shown = if (vm.powerDescending) filtered else filtered.asReversed()
         val empty = vm.boards.values.count { it.isEmpty() }
 

@@ -171,7 +171,8 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
         var descending by rememberSaveable { mutableStateOf(true) }
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
-        val filtered = if (range == null) emptyList() else vm.players.filter { it.rank in range }
+                val query = regionSearch()
+        val filtered = if (range == null) emptyList() else entries.filter { it.position in range && matches(it.region, query) }
         val shown = if (descending) filtered else filtered.asReversed()
         SortButton(descending) {
             descending = !descending

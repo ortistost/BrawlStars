@@ -30,31 +30,36 @@ object BrawlApi {
 
     fun iconUrl(iconId: Int) = "https://cdn.brawlify.com/profile-icons/regular/$iconId.png"
 
-    suspend fun rankings(key: String, useProxy: Boolean, code: String, limit: Int = 200): List<Player> =
+    /** Verilen yolu indirir, JSON metnini döndürür. */
+    suspend fun get(key: String, useProxy: Boolean, path: String): String =
         withContext(Dispatchers.IO) {
             val base = if (useProxy) PROXY else OFFICIAL
             val request = Request.Builder()
-                .url("$base/rankings/$code/players?limit=$limit")
+                .url("$base/$path")
                 .header("Authorization", "Bearer $key")
                 .header("Accept", "application/json")
                 .build()
             var attempt = 0
-            while (true) {
+            var body: String? = null
+            while (body == null) {
                 client.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
-                        return@withContext parse(response.body?.string().orEmpty())
-                    }
-                    // 429: çok fazla istek. Biraz bekleyip tekrar dene.
-                    if (response.code != 429 || attempt >= 3) {
+                        body = response.body?.string().orEmpty()
+                    } else if (response.code != 429 || attempt >= 3) {
                         throw ApiException(response.code, describe(response.code))
                     }
                 }
-                attempt++
-                delay(1000L * attempt)
+                // 429: çok fazla istek. Biraz bekleyip tekrar dene.
+                if (body == null) {
+                    attempt++
+                    delay(1000L * attempt)
+                }
             }
-            @Suppress("UNREACHABLE_CODE")
-            emptyList<Player>()
+            checkNotNull(body)
         }
+
+    suspend fun rankings(key: String, useProxy: Boolean, code: String, limit: Int = 200): List<Player> =
+        parse(get(key, useProxy, "rankings/$code/players?limit=$limit"))
 
     private fun parse(body: String): List<Player> {
         val items = JSONObject(body).optJSONArray("items") ?: throw IOException("Beklenmeyen cevap")
@@ -73,7 +78,7 @@ object BrawlApi {
     private fun describe(status: Int) = when (status) {
         400 -> "Geçersiz istek (400)"
         403 -> "API key geçersiz ya da IP izni yok (403)"
-        404 -> "Bu bölge için sıralama bulunamadı (404)"
+        404 -> "Bulunamadı (404)"
         429 -> "Çok fazla istek, biraz bekle (429)"
         503 -> "Brawl Stars bakımda (503)"
         else -> "Sunucu hatası ($status)"

@@ -171,8 +171,7 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
         var descending by rememberSaveable { mutableStateOf(true) }
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
-                val query = regionSearch()
-        val filtered = if (range == null) emptyList() else entries.filter { it.position in range && matches(it.region, query) }
+        val filtered = if (range == null) emptyList() else vm.players.filter { it.rank in range }
         val shown = if (descending) filtered else filtered.asReversed()
         SortButton(descending) {
             descending = !descending
@@ -252,7 +251,8 @@ fun CompareScreen(vm: MainViewModel) {
                 .sortedByDescending { it.second.trophies }
                 .mapIndexed { i, pair -> Entry(i + 1, pair.first, pair.second) }
         }
-        val filtered = if (range == null) emptyList() else entries.filter { it.position in range }
+        val query = regionSearch()
+        val filtered = if (range == null) emptyList() else entries.filter { it.position in range && matches(it.region, query) }
         val shown = if (descending) filtered else filtered.asReversed()
         val without = vm.boards.values.count { list -> list.none { it.rank == place } }
 

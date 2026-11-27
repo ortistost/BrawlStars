@@ -26,6 +26,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var selected by mutableStateOf<Region?>(null)
         private set
+    var comparing by mutableStateOf(false)
+        private set
     var players by mutableStateOf<List<Player>>(emptyList())
         private set
     var loading by mutableStateOf(false)
@@ -33,16 +35,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var error by mutableStateOf<String?>(null)
         private set
 
-    /** Oyuncu etiketi -> seçtiği bölge (sadece Global ekranında doldurulur). */
-    var playerRegions by mutableStateOf<Map<String, Region>>(emptyMap())
+    /** Bölge kodu -> o bölgenin ilk 200'ü. 10 dakika hafızada tutulur. */
+    var boards by mutableStateOf<Map<String, List<Player>>>(emptyMap())
+        private set
+    var scanning by mutableStateOf(false)
         private set
     var scanned by mutableStateOf(0)
         private set
     var scanFailed by mutableStateOf(0)
         private set
-    var scanning by mutableStateOf(false)
+    var scanError by mutableStateOf<String?>(null)
         private set
 
+    private var boardsTime = 0L
     private var job: Job? = null
 
     /** Key'i küçük bir istekle dener, geçerliyse telefona kaydeder. */
@@ -70,28 +75,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun open(region: Region) {
-        job?.cancel()
+    /** Tek bir bölgenin (ya da Global'in) sıralamasını açar. */
+    fun open(region: Region, refresh: Boolean = false) {
+        reset(refresh)
         selected = region
-        players = emptyList()
-        playerRegions = emptyMap()
-        scanned = 0
-        scanFailed = 0
-        scanning = false
-        error = null
-        val key = apiKey.filterNot { it.isWhitespace() }
-        if (key.isEmpty()) {
-            loading = false
-            error = "Önce API key gir"
-            return
-        }
+        val key = readKey() ?: return
         val proxy = useProxy
         loading = true
         job = viewModelScope.launch {
             try {
                 players = BrawlApi.rankings(key, proxy, region.code)
                 loading = false
-                if (region == GLOBAL) scanRegions(key, proxy)
+                if (region == GLOBAL) loadAll(key, proxy)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -101,40 +96,76 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * API sıralamada oyuncunun bölgesini vermiyor. Global ilk 200'deki bir oyuncu kendi
-     * bölgesinde de ilk 200'de olacağı için bütün bölge sıralamaları taranıp etiket eşleştirilir.
-     */
-    private suspend fun scanRegions(key: String, proxy: Boolean) = coroutineScope {
-        val wanted = players.map { it.tag }.toSet()
-        val limiter = Semaphore(6)
-        scanning = true
-        REGIONS.forEach { region ->
-            launch {
-                limiter.withPermit {
-                    // Herkes bulunduysa kalan bölgeleri istemeye gerek yok.
-                    if (playerRegions.size < wanted.size) {
-                        try {
-                            val found = BrawlApi.rankings(key, proxy, region.code)
-                                .filter { it.tag in wanted }
-                                .associate { it.tag to region }
-                            playerRegions = playerRegions + found
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: ApiException) {
-                            if (e.status != 404) scanFailed++
-                        } catch (e: Exception) {
-                            scanFailed++
-                        }
-                    }
-                    scanned++
-                }
-            }
-        }
-    }.also { scanning = false }
+    /** Bütün bölgelerin kıyaslama ekranını açar. */
+    fun openCompare(refresh: Boolean = false) {
+        reset(refresh)
+        comparing = true
+        val key = readKey() ?: return
+        val proxy = useProxy
+        job = viewModelScope.launch { loadAll(key, proxy) }
+    }
 
     fun back() {
         job?.cancel()
         selected = null
+        comparing = false
+    }
+
+    private fun reset(refresh: Boolean) {
+        job?.cancel()
+        if (refresh || System.currentTimeMillis() - boardsTime > 10 * 60 * 1000) {
+            boards = emptyMap()
+            boardsTime = System.currentTimeMillis()
+        }
+        players = emptyList()
+        loading = false
+        error = null
+        scanning = false
+        scanned = 0
+        scanFailed = 0
+        scanError = null
+    }
+
+    private fun readKey(): String? {
+        val key = apiKey.filterNot { it.isWhitespace() }
+        if (key.isEmpty()) {
+            error = "Önce API key gir"
+            return null
+        }
+        return key
+    }
+
+    /** Hafızada olmayan bütün bölge sıralamalarını indirir. */
+    private suspend fun loadAll(key: String, proxy: Boolean) {
+        val missing = REGIONS.filter { it.code !in boards }
+        scanned = REGIONS.size - missing.size
+        scanning = true
+        val limiter = Semaphore(6)
+        coroutineScope {
+            missing.forEach { region ->
+                launch {
+                    limiter.withPermit {
+                        try {
+                            val list = BrawlApi.rankings(key, proxy, region.code)
+                            boards = boards + (region.code to list)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: ApiException) {
+                            if (e.status == 404) {
+                                boards = boards + (region.code to emptyList<Player>())
+                            } else {
+                                scanFailed++
+                                scanError = e.message
+                            }
+                        } catch (e: Exception) {
+                            scanFailed++
+                            scanError = e.message
+                        }
+                        scanned++
+                    }
+                }
+            }
+        }
+        scanning = false
     }
 }

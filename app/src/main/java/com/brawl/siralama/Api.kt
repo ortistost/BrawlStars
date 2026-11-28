@@ -61,6 +61,9 @@ object BrawlApi {
     suspend fun rankings(key: String, useProxy: Boolean, code: String, limit: Int = 200): List<Player> =
         parse(get(key, useProxy, "rankings/$code/players?limit=$limit"))
 
+    suspend fun brawlerRankings(key: String, useProxy: Boolean, code: String, brawlerId: Int): List<Player> =
+        parse(get(key, useProxy, "rankings/$code/brawlers/$brawlerId?limit=200"))
+
     private fun parse(body: String): List<Player> {
         val items = JSONObject(body).optJSONArray("items") ?: throw IOException("Beklenmeyen cevap")
         return (0 until items.length()).map { i ->

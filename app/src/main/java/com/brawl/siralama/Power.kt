@@ -57,6 +57,7 @@ fun PowerScreen(vm: MainViewModel) {
         val shown = if (vm.powerDescending) filtered else filtered.asReversed()
         val empty = vm.boards.values.count { it.isEmpty() }
 
+        CountrySummary(shown.map { listOf(it.second.region) })
         ScanStatus(vm)
         Text(
             "${ranked.size} bölge sıralandı" + if (empty > 0) " · $empty bölgede oyuncu yok" else "",

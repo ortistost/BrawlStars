@@ -12,8 +12,7 @@ data class Region(
     val isTerritory: Boolean,
 )
 
-val GLOBAL = Region("Global", "Dünya (Global)", "global", false, false)
-
+val GLOBAL = Region("Global", "Dünya", "global", false, false)
 fun flagEmoji(code: String): String =
     code.uppercase(Locale.ROOT).map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("")
 

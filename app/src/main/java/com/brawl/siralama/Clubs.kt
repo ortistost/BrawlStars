@@ -177,14 +177,9 @@ class ClubViewModel : ViewModel() {
     private suspend fun fetch(target: Region): List<ClubRow> =
         parseClubRows(BrawlApi.get(key, proxy, "rankings/${target.code}/clubs?limit=200"))
 
-    /** Kulübün bölgesi ve o bölgedeki sırası. Henüz bulunmadıysa null. */
-    fun home(tag: String): Pair<Region, Int>? {
-        for (r in REGIONS) {
-            val row = boards[r.code]?.firstOrNull { it.tag == tag }
-            if (row != null) return r to row.rank
-        }
-        return null
-    }
+    /** Kulüp birden fazla bölgenin listesinde olabilir; hepsi (bölge, sıra) olarak döner. */
+    fun homes(tag: String): List<Pair<Region, Int>> =
+        REGIONS.mapNotNull { r -> boards[r.code]?.firstOrNull { it.tag == tag }?.let { r to it.rank } }
 
     fun openRegion(apiKey: String, useProxy: Boolean, target: Region) {
         key = apiKey.filterNot { it.isWhitespace() }
@@ -263,7 +258,7 @@ fun regionSearch(): String {
     OutlinedTextField(
         value = query,
         onValueChange = { query = it },
-        placeholder = { Text("Ülke ara (English – Türkçe)") },
+        placeholder = { Text("Search / Ara") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -392,7 +387,7 @@ private fun ClubCompare(clubs: ClubViewModel) {
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Header("Kulüp kıyaslaması", { clubs.back() }, { clubs.loadAll(true) })
+        Header("Ülke Sıralaması", { clubs.back() }, { clubs.loadAll(true) })
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selected = place == 1, onClick = { place = 1; toTop() }, label = { Text("1.'ler") })
             FilterChip(selected = place == 200, onClick = { place = 200; toTop() }, label = { Text("200.'ler") })
@@ -479,8 +474,20 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
                 clubs.rows.filter { it.tag in inBoard }.mapIndexed { i, c -> c.tag to (i + 1) }.toMap()
             }
         }
+        var nameQuery by rememberSaveable { mutableStateOf("") }
+        OutlinedTextField(
+            value = nameQuery,
+            onValueChange = { nameQuery = it },
+            label = { Text("Kulüp adı") },
+            placeholder = { Text("Search / Ara") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val wanted = normalizeText(nameQuery.trim())
         val sorted = if (descending) filtered else filtered.asReversed()
-        val shown = if (order == null) sorted else sorted.filter { it.tag in order }
+        val shown = sorted
+            .filter { order == null || it.tag in order }
+            .filter { wanted.isEmpty() || normalizeText(it.name.replace(Regex("<[^>]*>"), "")).contains(wanted) }
         if (order != null) Text("Global ilk 200'de ${order.size} kulüp, listede ${shown.size}", fontSize = 12.sp)
 
         val error = clubs.error
@@ -500,20 +507,24 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
                     ClubCard(row.rank, row, { clubs.openClub(row.tag) }, order?.get(row.tag)) {
                         Text("${row.memberCount} üye", fontSize = 12.sp, color = Color.Gray)
                         if (region == GLOBAL) {
-                            val home = remember(clubs.boards, row.tag) { clubs.home(row.tag) }
-                            if (home == null) {
+                            // Filtre açıksa sadece seçilen ülke, değilse kulübün göründüğü listeler.
+                            val all = remember(clubs.boards, row.tag) { clubs.homes(row.tag) }
+                            val list = if (country == null) all else all.filter { it.first == country }
+                            if (list.isEmpty()) {
                                 Text(
                                     if (clubs.scanning) "Bölge aranıyor…" else "Bölge bulunamadı",
                                     fontSize = 12.sp,
                                     color = Color.Gray,
                                 )
                             } else {
-                                val (r, rank) = home
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Flag(r)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("${r.en} / ${r.tr} · bölgesinde $rank.", fontSize = 12.sp)
+                                list.take(3).forEach { (r, rank) ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Flag(r)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("${r.en} / ${r.tr} · $rank.", fontSize = 12.sp)
+                                    }
                                 }
+                                if (list.size > 3) Text("+${list.size - 3} liste daha", fontSize = 12.sp, color = Color.Gray)
                             }
                         }
                     }

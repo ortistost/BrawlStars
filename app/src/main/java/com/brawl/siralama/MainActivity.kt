@@ -8,8 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,7 +20,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -55,6 +52,9 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
     var query by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
+    var more by rememberSaveable { mutableStateOf(false) }
+    HistoryRecorder(profiles, clubs)
+
     val region = vm.selected
     when {
         clubs.active -> {
@@ -75,7 +75,7 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
         }
         else -> Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Toplam Kupa", "Kulüpler", "Karakterler").forEachIndexed { i, label ->
+                listOf("Kupa", "Kulüp", "Karakter").forEachIndexed { i, label ->
                     FilterChip(
                         selected = section == i,
                         onClick = { section = i },
@@ -89,21 +89,28 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
             }
             if (showKey) ApiKeyBar(vm)
             OutlinedButton(onClick = { profiles.searching = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("🔎 Hesap / kulüp ara (#etiket)")
+                Text("Ara")
             }
             when (section) {
                 0 -> {
-                    Button(onClick = { vm.openCompare() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("🏆 Bölge kıyaslaması (1.'ler / 200.'ler)")
+                    OtherRankings(more, { more = !more }) {
+                        Button(onClick = { vm.openCompare() }, modifier = Modifier.weight(1f)) {
+                            Text("🏆 Ülke Sıralaması", fontSize = 12.sp)
+                        }
+                        Button(onClick = { vm.openCompare(); vm.openPower() }, modifier = Modifier.weight(1f)) {
+                            Text("🏆 Ülke Gücü", fontSize = 12.sp)
+                        }
                     }
                     RegionList({ vm.open(it) }, query, { query = it }, listState)
                 }
                 1 -> {
-                    Button(
-                        onClick = { clubs.openCompare(vm.apiKey, vm.useProxy) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("🏆 Kulüp kıyaslaması (1.'ler / 200.'ler)")
+                    OtherRankings(more, { more = !more }) {
+                        Button(
+                            onClick = { clubs.openCompare(vm.apiKey, vm.useProxy) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("🏆 Ülke Sıralaması", fontSize = 12.sp)
+                        }
                     }
                     RegionList(
                         { clubs.openRegion(vm.apiKey, vm.useProxy, it) },
@@ -161,7 +168,7 @@ private fun RegionList(
     OutlinedTextField(
         value = query,
         onValueChange = { onQuery(it); scope.launch { listState.scrollToItem(0) } },
-        placeholder = { Text("Ara / Search (English – Türkçe)") },
+        placeholder = { Text("Search / Ara") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -189,34 +196,15 @@ private fun RegionList(
                 }
             }
         }
-        LetterIndex { letter ->
-            // Harf yoksa sonraki, o da yoksa önceki dolu harfe gider.
-            fun first(r: Region) = normalizeText(r.en).first().uppercaseChar()
-            var index = shown.indexOfFirst { it != GLOBAL && first(it) >= letter }
-            if (index < 0) index = shown.lastIndex
-            if (index >= 0) scope.launch { listState.scrollToItem(index) }
-        }
     }
 }
 
 @Composable
-private fun LetterIndex(onLetter: (Char) -> Unit) {
-    val current by rememberUpdatedState(onLetter)
-    fun letterAt(y: Float, height: Int) = 'A' + (y / height * 26).toInt().coerceIn(0, 25)
-    Column(
-        Modifier.width(24.dp).fillMaxHeight()
-            .pointerInput(Unit) { detectTapGestures { current(letterAt(it.y, size.height)) } }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures { change, _ -> current(letterAt(change.position.y, size.height)) }
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        for (c in 'A'..'Z') {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Text(c.toString(), fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold)
-            }
-        }
+private fun OtherRankings(open: Boolean, onToggle: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    OutlinedButton(onClick = onToggle, modifier = Modifier.fillMaxWidth()) {
+        Text(if (open) "Diğer Sıralamalar ▲" else "Diğer Sıralamalar ▼")
     }
+    if (open) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
 }
 
 /** Global için 🌍, kendi bayrağı olan bölge için bayrak, yoksa içinde ? olan bayrak. */

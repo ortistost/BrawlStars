@@ -214,6 +214,13 @@ class ClubViewModel : ViewModel() {
         }
     }
 
+    /** Etiketle (arama ya da profil üzerinden) kulüp açar. */
+    fun openByTag(apiKey: String, useProxy: Boolean, tag: String) {
+        key = apiKey.filterNot { it.isWhitespace() }
+        proxy = useProxy
+        openClub(tag)
+    }
+
     fun refreshList() {
         boardsTime = 0L // Global'de bölge verileri de yenilensin
         region?.let { openRegion(key, proxy, it) }
@@ -426,7 +433,13 @@ private fun ClubCompare(clubs: ClubViewModel) {
 }
 
 @Composable
-private fun ClubCard(position: Int, row: ClubRow, onClick: () -> Unit, extra: @Composable () -> Unit) {
+private fun ClubCard(
+    position: Int,
+    row: ClubRow,
+    onClick: () -> Unit,
+    inCountry: Int? = null,
+    extra: @Composable () -> Unit,
+) {
     Row(CARD.clickable(onClick = onClick).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("$position.", fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
         ClubBadge(row.badgeId, 44)
@@ -437,6 +450,7 @@ private fun ClubCard(position: Int, row: ClubRow, onClick: () -> Unit, extra: @C
             Text("🏆 ${row.trophies}", fontSize = 13.sp)
             extra()
         }
+        if (inCountry != null) Text("$inCountry.", fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -455,7 +469,19 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
         }
         if (region == GLOBAL) ClubScanStatus(clubs)
         val filtered = if (range == null) emptyList() else clubs.rows.filter { it.rank in range }
-        val shown = if (descending) filtered else filtered.asReversed()
+        val country = if (region == GLOBAL) countryFilter() else null
+        // Seçilen ülkenin kulüpleri kendi arasında 1'den numaralanır.
+        val order = remember(clubs.boards, clubs.rows, country) {
+            if (country == null) {
+                null
+            } else {
+                val inBoard = clubs.boards[country.code].orEmpty().map { it.tag }.toSet()
+                clubs.rows.filter { it.tag in inBoard }.mapIndexed { i, c -> c.tag to (i + 1) }.toMap()
+            }
+        }
+        val sorted = if (descending) filtered else filtered.asReversed()
+        val shown = if (order == null) sorted else sorted.filter { it.tag in order }
+        if (order != null) Text("Global ilk 200'de ${order.size} kulüp, listede ${shown.size}", fontSize = 12.sp)
 
         val error = clubs.error
         when {
@@ -471,7 +497,7 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
                 modifier = Modifier.padding(top = 6.dp),
             ) {
                 items(shown) { row ->
-                    ClubCard(row.rank, row, { clubs.openClub(row.tag) }) {
+                    ClubCard(row.rank, row, { clubs.openClub(row.tag) }, order?.get(row.tag)) {
                         Text("${row.memberCount} üye", fontSize = 12.sp, color = Color.Gray)
                         if (region == GLOBAL) {
                             val home = remember(clubs.boards, row.tag) { clubs.home(row.tag) }

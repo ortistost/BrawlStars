@@ -29,7 +29,10 @@ import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import kotlin.math.roundToLong
 
@@ -107,13 +110,88 @@ class ClubViewModel : ViewModel() {
 
     private var listJob: Job? = null
     private var clubJob: Job? = null
+    var compare by mutableStateOf(false)
+        private set
+    /** Bölge kodu -> o bölgenin ilk 200 kulübü. 10 dakika hafızada tutulur. */
+    var boards by mutableStateOf<Map<String, List<ClubRow>>>(emptyMap())
+        private set
+    var scanning by mutableStateOf(false)
+        private set
+    var scanned by mutableStateOf(0)
+        private set
+    var scanFailed by mutableStateOf(0)
+        private set
+
+    val active: Boolean get() = region != null || compare || clubTag != null
+
+    private var scanJob: Job? = null
+    private var boardsTime = 0L
     private var key = ""
     private var proxy = true
+
+    fun openCompare(apiKey: String, useProxy: Boolean) {
+        key = apiKey.filterNot { it.isWhitespace() }
+        proxy = useProxy
+        compare = true
+        error = null
+        if (key.isEmpty()) error = "Önce API key gir" else loadAll(false)
+    }
+
+    /** Hafızada olmayan bütün bölgelerin kulüp sıralamalarını indirir. */
+    fun loadAll(refresh: Boolean) {
+        scanJob?.cancel()
+        if (refresh || System.currentTimeMillis() - boardsTime > 10 * 60 * 1000) {
+            boards = emptyMap()
+            boardsTime = System.currentTimeMillis()
+        }
+        val missing = REGIONS.filter { it.code !in boards }
+        scanned = REGIONS.size - missing.size
+        scanFailed = 0
+        scanning = true
+        scanJob = viewModelScope.launch {
+            val limiter = Semaphore(6)
+            coroutineScope {
+                missing.forEach { target ->
+                    launch {
+                        limiter.withPermit {
+                            try {
+                                val list = fetch(target)
+                                boards = boards + (target.code to list)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: ApiException) {
+                                if (e.status == 404) boards = boards + (target.code to emptyList<ClubRow>())
+                                else scanFailed++
+                            } catch (e: Exception) {
+                                scanFailed++
+                            }
+                            scanned++
+                        }
+                    }
+                }
+            }
+            scanning = false
+        }
+    }
+
+    private suspend fun fetch(target: Region): List<ClubRow> =
+        parseClubRows(BrawlApi.get(key, proxy, "rankings/${target.code}/clubs?limit=200"))
+
+    /** Kulübün bölgesi ve o bölgedeki sırası. Henüz bulunmadıysa null. */
+    fun home(tag: String): Pair<Region, Int>? {
+        for (r in REGIONS) {
+            val row = boards[r.code]?.firstOrNull { it.tag == tag }
+            if (row != null) return r to row.rank
+        }
+        return null
+    }
 
     fun openRegion(apiKey: String, useProxy: Boolean, target: Region) {
         key = apiKey.filterNot { it.isWhitespace() }
         proxy = useProxy
         listJob?.cancel()
+        scanJob?.cancel()
+        scanning = false
         region = target
         rows = emptyList()
         error = null
@@ -125,7 +203,8 @@ class ClubViewModel : ViewModel() {
         loading = true
         listJob = viewModelScope.launch {
             try {
-                rows = parseClubRows(BrawlApi.get(key, proxy, "rankings/${target.code}/clubs?limit=200"))
+                rows = fetch(target)
+                if (target == GLOBAL) loadAll(false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -136,6 +215,7 @@ class ClubViewModel : ViewModel() {
     }
 
     fun refreshList() {
+        boardsTime = 0L // Global'de bölge verileri de yenilensin
         region?.let { openRegion(key, proxy, it) }
     }
 
@@ -160,10 +240,12 @@ class ClubViewModel : ViewModel() {
         if (clubTag != null) {
             clubJob?.cancel()
             clubTag = null
-        } else {
-            listJob?.cancel()
-            region = null
+            return
         }
+        listJob?.cancel()
+        scanJob?.cancel()
+        scanning = false
+        if (region != null) region = null else compare = false
     }
 }
 
@@ -270,11 +352,91 @@ private val CARD = Modifier.fillMaxWidth().border(2.dp, Color(0xFF111111), Round
 fun ClubScreen(vm: MainViewModel, clubs: ClubViewModel) {
     // Kulüpten geri dönünce liste aynı yerde ve aynı filtreyle kalır.
     val holder = rememberSaveableStateHolder()
-    val region = clubs.region ?: return
-    if (clubs.clubTag == null) {
-        holder.SaveableStateProvider("liste-${region.code}") { ClubRanking(clubs, region) }
-    } else {
-        ClubDetail(clubs)
+    val region = clubs.region
+    when {
+        clubs.clubTag != null -> ClubDetail(clubs)
+        region != null -> holder.SaveableStateProvider("liste-${region.code}") { ClubRanking(clubs, region) }
+        else -> holder.SaveableStateProvider("kiyas") { ClubCompare(clubs) }
+    }
+}
+
+@Composable
+private fun ClubScanStatus(clubs: ClubViewModel) {
+    if (clubs.scanning) {
+        Text("Bölgeler yükleniyor: ${clubs.scanned}/${REGIONS.size}", fontSize = 12.sp)
+        LinearProgressIndicator(
+            progress = { clubs.scanned.toFloat() / REGIONS.size },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else if (clubs.scanFailed > 0) {
+        Text("${clubs.scanFailed} bölge okunamadı. Yenile ile tekrar dene.", fontSize = 12.sp, color = Color.Red)
+    }
+}
+
+/** Her bölgeden tek kulüp: o bölgenin 1.'si ya da 200.'sü, kupaya göre sıralı. */
+@Composable
+private fun ClubCompare(clubs: ClubViewModel) {
+    var place by rememberSaveable { mutableStateOf(1) }
+    var descending by rememberSaveable { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    fun toTop() {
+        scope.launch { listState.scrollToItem(0) }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Header("Kulüp kıyaslaması", { clubs.back() }, { clubs.loadAll(true) })
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = place == 1, onClick = { place = 1; toTop() }, label = { Text("1.'ler") })
+            FilterChip(selected = place == 200, onClick = { place = 200; toTop() }, label = { Text("200.'ler") })
+            Spacer(Modifier.weight(1f))
+            SortButton(descending) { descending = !descending; toTop() }
+        }
+        val range = rankFilter(max = REGIONS.size, showAll = true)
+        val query = regionSearch()
+
+        val entries = remember(clubs.boards, place) {
+            REGIONS.mapNotNull { r -> clubs.boards[r.code]?.firstOrNull { it.rank == place }?.let { r to it } }
+                .sortedByDescending { it.second.trophies }
+                .mapIndexed { i, pair -> (i + 1) to pair }
+        }
+        val filtered = if (range == null) emptyList()
+        else entries.filter { it.first in range && matches(it.second.first, query) }
+        val shown = if (descending) filtered else filtered.asReversed()
+
+        ClubScanStatus(clubs)
+        Text("${entries.size} bölge sıralandı", fontSize = 12.sp, color = Color.Gray)
+
+        val error = clubs.error
+        when {
+            error != null -> Text(error, color = Color.Red)
+            range == null -> Text("Sayı gir.")
+            shown.isEmpty() && !clubs.scanning -> Text("Bu aralıkta sonuç yok.")
+            else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(shown) { (position, pair) ->
+                    val (r, row) = pair
+                    ClubCard(position, row, { clubs.openClub(row.tag) }) {
+                        Text("${r.en} / ${r.tr} (${r.code})", fontSize = 12.sp, color = Color.Gray)
+                        Text("Bölgesinde $place.", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClubCard(position: Int, row: ClubRow, onClick: () -> Unit, extra: @Composable () -> Unit) {
+    Row(CARD.clickable(onClick = onClick).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$position.", fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
+        ClubBadge(row.badgeId, 44)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            val (name, colored) = colorName(row.name)
+            Name(name, null, colored)
+            Text("🏆 ${row.trophies}", fontSize = 13.sp)
+            extra()
+        }
     }
 }
 
@@ -291,6 +453,7 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
             descending = !descending
             scope.launch { listState.scrollToItem(0) }
         }
+        if (region == GLOBAL) ClubScanStatus(clubs)
         val filtered = if (range == null) emptyList() else clubs.rows.filter { it.rank in range }
         val shown = if (descending) filtered else filtered.asReversed()
 
@@ -308,18 +471,24 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
                 modifier = Modifier.padding(top = 6.dp),
             ) {
                 items(shown) { row ->
-                    Row(
-                        CARD.clickable { clubs.openClub(row.tag) }.padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("${row.rank}.", fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
-                        ClubBadge(row.badgeId, 44)
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            val (name, colored) = colorName(row.name)
-                            Name(name, null, colored)
-                            Text("🏆 ${row.trophies}", fontSize = 13.sp)
-                            Text("${row.memberCount} üye", fontSize = 12.sp, color = Color.Gray)
+                    ClubCard(row.rank, row, { clubs.openClub(row.tag) }) {
+                        Text("${row.memberCount} üye", fontSize = 12.sp, color = Color.Gray)
+                        if (region == GLOBAL) {
+                            val home = remember(clubs.boards, row.tag) { clubs.home(row.tag) }
+                            if (home == null) {
+                                Text(
+                                    if (clubs.scanning) "Bölge aranıyor…" else "Bölge bulunamadı",
+                                    fontSize = 12.sp,
+                                    color = Color.Gray,
+                                )
+                            } else {
+                                val (r, rank) = home
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Flag(r)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("${r.en} / ${r.tr} · bölgesinde $rank.", fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -363,8 +532,8 @@ private fun ClubDetail(clubs: ClubViewModel) {
                         Text("Üye sayısı: ${club.members.size} · Giriş şartı: ${club.requiredTrophies}")
                         if (president != null) Text("👑 Başkan: ${president.name} · ${president.trophies}")
                         if (sorted.isNotEmpty()) {
-                            Text("En yüksek: ${sorted.first().trophies} (${sorted.first().name})")
-                            Text("En düşük: ${sorted.last().trophies} (${sorted.last().name})")
+                            Extreme("En yüksek", sorted.first())
+                            Extreme("En düşük", sorted.last())
                             Text("Ortalama: ${sorted.map { it.trophies }.average().roundToLong()}")
                         }
                     }
@@ -389,5 +558,15 @@ private fun ClubDetail(clubs: ClubViewModel) {
                 }
             }
         }
+    }
+}
+
+/** En yüksek / en düşük üye satırı, sağda rolü. */
+@Composable
+private fun Extreme(label: String, member: Member) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label: ${member.trophies} (${member.name})", modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Text(roleName(member.role), fontWeight = FontWeight.Bold, fontSize = 12.sp)
     }
 }

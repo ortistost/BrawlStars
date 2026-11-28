@@ -33,13 +33,14 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val clubs: ClubViewModel by viewModels()
+    private val profiles: ProfileViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF111111))) {
                 Surface(Modifier.fillMaxSize(), color = Color.White) {
-                    Box(Modifier.safeDrawingPadding()) { App(vm, clubs) }
+                    Box(Modifier.safeDrawingPadding()) { App(vm, clubs, profiles) }
                 }
             }
         }
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(vm: MainViewModel, clubs: ClubViewModel) {
+private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewModel) {
     // Liste durumu burada tutulur: sıralamadan geri dönünce aynı yerde kalınır.
     var section by rememberSaveable { mutableStateOf(0) }
     var showKey by rememberSaveable { mutableStateOf(vm.apiKey.isBlank()) }
@@ -59,6 +60,10 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel) {
         clubs.active -> {
             BackHandler { clubs.back() }
             ClubScreen(vm, clubs)
+        }
+        profiles.active -> {
+            BackHandler { profiles.back() }
+            ProfileScreens(vm, profiles, clubs)
         }
         vm.comparing -> {
             BackHandler { vm.back() }
@@ -83,6 +88,9 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel) {
                 Text(if (showKey) "🔑 API key ▲" else "🔑 API key ▼")
             }
             if (showKey) ApiKeyBar(vm)
+            OutlinedButton(onClick = { profiles.searching = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("🔎 Hesap / kulüp ara (#etiket)")
+            }
             when (section) {
                 0 -> {
                     Button(onClick = { vm.openCompare() }, modifier = Modifier.fillMaxWidth()) {
@@ -102,9 +110,7 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel) {
                         query, { query = it }, listState,
                     )
                 }
-                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Karakter sıralamaları yakında eklenecek.")
-                }
+                else -> BrawlerList(vm, profiles)
             }
         }
     }

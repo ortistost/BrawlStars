@@ -51,13 +51,12 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel) {
     // Liste durumu burada tutulur: sıralamadan geri dönünce aynı yerde kalınır.
     var section by rememberSaveable { mutableStateOf(0) }
     var showKey by rememberSaveable { mutableStateOf(vm.apiKey.isBlank()) }
-    var tab by rememberSaveable { mutableStateOf(2) }
     var query by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     val region = vm.selected
     when {
-        clubs.region != null -> {
+        clubs.active -> {
             BackHandler { clubs.back() }
             ClubScreen(vm, clubs)
         }
@@ -89,12 +88,20 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel) {
                     Button(onClick = { vm.openCompare() }, modifier = Modifier.fillMaxWidth()) {
                         Text("🏆 Bölge kıyaslaması (1.'ler / 200.'ler)")
                     }
-                    RegionList({ vm.open(it) }, tab, { tab = it }, query, { query = it }, listState)
+                    RegionList({ vm.open(it) }, query, { query = it }, listState)
                 }
-                1 -> RegionList(
-                    { clubs.openRegion(vm.apiKey, vm.useProxy, it) },
-                    tab, { tab = it }, query, { query = it }, listState,
-                )
+                1 -> {
+                    Button(
+                        onClick = { clubs.openCompare(vm.apiKey, vm.useProxy) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("🏆 Kulüp kıyaslaması (1.'ler / 200.'ler)")
+                    }
+                    RegionList(
+                        { clubs.openRegion(vm.apiKey, vm.useProxy, it) },
+                        query, { query = it }, listState,
+                    )
+                }
                 else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Karakter sıralamaları yakında eklenecek.")
                 }
@@ -130,38 +137,20 @@ private fun ApiKeyBar(vm: MainViewModel) {
 @Composable
 private fun RegionList(
     onOpen: (Region) -> Unit,
-    tab: Int,
-    onTab: (Int) -> Unit,
     query: String,
     onQuery: (String) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
 ) {
     val scope = rememberCoroutineScope()
-    val countries = remember { REGIONS.count { !it.isTerritory } }
-    val labels = listOf(
-        "Ülkeler ($countries)",
-        "Bölgeler (${REGIONS.size - countries})",
-        "Hepsi (${REGIONS.size}+1)",
-    )
-    val shown = remember(tab, query) {
-        val q = normalizeText(query.trim())
-        val base = when (tab) {
-            0 -> REGIONS.filter { !it.isTerritory }
-            1 -> REGIONS.filter { it.isTerritory }
-            else -> listOf(GLOBAL) + REGIONS // Global her zaman en üstte
-        }
-        base.filter { q.isEmpty() || normalizeText(it.en).contains(q) || normalizeText(it.tr).contains(q) }
+    val shown = remember(query) {
+        val all = listOf(GLOBAL) + REGIONS // Global her zaman en üstte
+        all.filter { matches(it, query) }
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-        labels.forEachIndexed { i, label ->
-            FilterChip(
-                selected = tab == i,
-                onClick = { onTab(i); scope.launch { listState.scrollToItem(0) } },
-                label = { Text(label, fontSize = 11.sp, maxLines = 1) },
-                modifier = Modifier.weight(1f),
-            )
-        }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Hepsi", fontSize = 13.sp, color = Color.Gray)
+        Text("${REGIONS.size + 1}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("(1+${REGIONS.size})", fontSize = 12.sp, color = Color.Gray)
     }
     OutlinedTextField(
         value = query,
@@ -170,7 +159,7 @@ private fun RegionList(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    Text("${shown.size} sonuç", fontSize = 12.sp, color = Color.Gray)
+    if (query.isNotBlank()) Text("${shown.size} sonuç", fontSize = 12.sp, color = Color.Gray)
 
     Row(Modifier.fillMaxSize()) {
         LazyColumn(

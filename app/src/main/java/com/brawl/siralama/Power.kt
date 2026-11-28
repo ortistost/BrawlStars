@@ -1,7 +1,6 @@
 package com.brawl.siralama
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,20 +15,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
-import kotlin.math.roundToLong
 
-data class Strength(val region: Region, val total: Long, val average: Double, val count: Int)
+data class Strength(val region: Region, val total: Long, val count: Int)
 
-/** Her bölgenin ilk 200 oyuncusunun toplam ve ortalama kupası. Boş bölgeler alınmaz. */
+/** 40500300 -> "40m 500k 300" */
+fun shortNumber(n: Long): String {
+    val m = n / 1_000_000
+    val k = n % 1_000_000 / 1000
+    val rest = n % 1000
+    return listOfNotNull(
+        if (m > 0) "${m}m" else null,
+        if (k > 0) "${k}k" else null,
+        if (rest > 0 || n == 0L) "$rest" else null,
+    ).joinToString(" ")
+}
+
+/** Her bölgenin ilk 200 oyuncusunun toplam kupası. Boş bölgeler alınmaz. */
 fun strengths(boards: Map<String, List<Player>>): List<Strength> =
     REGIONS.mapNotNull { region ->
         val list = boards[region.code]
-        if (list.isNullOrEmpty()) {
-            null
-        } else {
-            val total = list.sumOf { it.trophies.toLong() }
-            Strength(region, total, total.toDouble() / list.size, list.size)
-        }
+        if (list.isNullOrEmpty()) null else Strength(region, list.sumOf { it.trophies.toLong() }, list.size)
     }
 
 @Composable
@@ -42,28 +47,10 @@ fun PowerScreen(vm: MainViewModel) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Header("Ülke Gücü", { vm.back() }, { vm.openCompare(refresh = true) })
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(
-                selected = !vm.powerAverage,
-                onClick = { vm.powerAverage = false; toTop() },
-                label = { Text("Toplam") },
-            )
-            FilterChip(
-                selected = vm.powerAverage,
-                onClick = { vm.powerAverage = true; toTop() },
-                label = { Text("Ortalama") },
-            )
-            Spacer(Modifier.weight(1f))
-            SortButton(vm.powerDescending) { vm.powerDescending = !vm.powerDescending; toTop() }
-        }
+        SortButton(vm.powerDescending) { vm.powerDescending = !vm.powerDescending; toTop() }
         val range = rankFilter(max = REGIONS.size, showAll = true)
-
-        // Sıra numarası büyükten küçüğe verilir, ok sadece gösterim yönünü değiştirir.
-        val average = vm.powerAverage
-        val ranked = remember(vm.boards, average) {
-            val all = strengths(vm.boards)
-            val sorted = if (average) all.sortedByDescending { it.average } else all.sortedByDescending { it.total }
-            sorted.mapIndexed { i, s -> (i + 1) to s }
+        val ranked = remember(vm.boards) {
+            strengths(vm.boards).sortedByDescending { it.total }.mapIndexed { i, s -> (i + 1) to s }
         }
         val query = regionSearch()
         val filtered = if (range == null) emptyList() else ranked.filter { it.first in range && matches(it.second.region, query) }
@@ -88,30 +75,24 @@ fun PowerScreen(vm: MainViewModel) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(top = 6.dp),
             ) {
-                items(shown) { (position, s) -> StrengthRow(position, s, average) { vm.open(s.region) } }
+                items(shown) { (position, s) -> StrengthRow(position, s) }
             }
         }
     }
 }
 
 @Composable
-private fun StrengthRow(position: Int, s: Strength, average: Boolean, onClick: () -> Unit) {
+private fun StrengthRow(position: Int, s: Strength) {
     Row(
         Modifier.fillMaxWidth()
             .border(2.dp, Color(0xFF111111), RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("$position.", fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
         Column(Modifier.weight(1f)) {
             Text("${s.region.en} / ${s.region.tr}", fontWeight = FontWeight.Bold)
-            Text("Toplam: ${s.total}", fontSize = 13.sp, fontWeight = if (average) FontWeight.Normal else FontWeight.Bold)
-            Text(
-                "Ortalama: ${s.average.roundToLong()}",
-                fontSize = 13.sp,
-                fontWeight = if (average) FontWeight.Bold else FontWeight.Normal,
-            )
+            Text("🏆 ${shortNumber(s.total)}", fontSize = 14.sp)
             Text("${s.count} oyuncu", fontSize = 12.sp, color = Color.Gray)
         }
         Spacer(Modifier.width(6.dp))

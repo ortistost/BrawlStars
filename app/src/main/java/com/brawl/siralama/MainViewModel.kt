@@ -130,7 +130,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 selected = null
                 if (power) openCompare()
             }
-            power -> power = false
+            power -> {
+                job?.cancel()
+                power = false
+                comparing = false
+            }
             else -> {
                 job?.cancel()
                 comparing = false

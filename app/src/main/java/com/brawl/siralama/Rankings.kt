@@ -191,6 +191,15 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
             }
             result
         }
+        // Seçilen ülkenin oyuncuları kendi arasında 1'den numaralanır.
+        val country = if (region == GLOBAL) countryFilter() else null
+        val order = if (country == null) {
+            null
+        } else {
+            vm.players.filter { homes[it.tag]?.region == country }.mapIndexed { i, p -> p.tag to (i + 1) }.toMap()
+        }
+        val visible = if (order == null) shown else shown.filter { it.tag in order }
+        if (order != null) Text("Global ilk 200'de ${order.size} oyuncu, listede ${visible.size}", fontSize = 12.sp)
         if (region == GLOBAL) ScanStatus(vm) else RegionStats(vm, region)
 
         val error = vm.error
@@ -200,15 +209,15 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
             }
             error != null -> Text(error, color = Color.Red, modifier = Modifier.padding(top = 24.dp))
             range == null -> Text("Sayı gir.", modifier = Modifier.padding(top = 24.dp))
-            shown.isEmpty() -> Text("Bu aralıkta oyuncu yok.", modifier = Modifier.padding(top = 24.dp))
+            visible.isEmpty() -> Text("Bu aralıkta oyuncu yok.", modifier = Modifier.padding(top = 24.dp))
             else -> LazyColumn(
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(top = 6.dp),
             ) {
-                items(shown) { player ->
+                items(visible) { player ->
                     val home = if (region == GLOBAL) homes[player.tag]?.region else region
-                    PlayerRow(player.rank, player, home, homes[player.tag]?.rank, vm.scanning)
+                    PlayerRow(player.rank, player, home, homes[player.tag]?.rank, vm.scanning, order?.get(player.tag))
                 }
             }
         }
@@ -284,7 +293,14 @@ fun CompareScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun PlayerRow(position: Int, player: Player, home: Region?, homeRank: Int?, searching: Boolean) {
+private fun PlayerRow(
+    position: Int,
+    player: Player,
+    home: Region?,
+    homeRank: Int?,
+    searching: Boolean,
+    inCountry: Int? = null,
+) {
     Row(
         Modifier.fillMaxWidth()
             .border(2.dp, Color(0xFF111111), RoundedCornerShape(6.dp))
@@ -315,6 +331,9 @@ private fun PlayerRow(position: Int, player: Player, home: Region?, homeRank: In
             }
         }
         Spacer(Modifier.width(6.dp))
-        Flag(home)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Flag(home)
+            if (inCountry != null) Text("$inCountry.", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }

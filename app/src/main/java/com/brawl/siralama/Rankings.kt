@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
-import kotlin.math.roundToLong
 
 private const val MODE_TOP200 = 0
 private const val MODE_FIRST = 1
@@ -142,9 +141,8 @@ fun SortButton(descending: Boolean, onToggle: () -> Unit) {
 private fun RegionStats(vm: MainViewModel, region: Region) {
     if (vm.players.isEmpty()) return
     val total = vm.players.sumOf { it.trophies.toLong() }
-    val average = total.toDouble() / vm.players.size
     Text(
-        "Toplam $total · Ortalama ${average.roundToLong()} · ${vm.players.size} oyuncu",
+        "Toplam ${shortNumber(total)} · ${vm.players.size} oyuncu",
         fontSize = 13.sp,
         fontWeight = FontWeight.Bold,
     )
@@ -155,8 +153,7 @@ private fun RegionStats(vm: MainViewModel, region: Region) {
         complete -> {
             val all = remember(vm.boards) { strengths(vm.boards) }
             val byTotal = 1 + all.count { it.region != region && it.total > total }
-            val byAverage = 1 + all.count { it.region != region && it.average > average }
-            Text("Toplamda $byTotal. · Ortalamada $byAverage. (${all.size} bölge içinde)", fontSize = 13.sp)
+            Text("Ülke Gücü sırası: $byTotal. / ${all.size}", fontSize = 13.sp)
             ScanStatus(vm)
         }
         else -> TextButton(onClick = { vm.loadStats() }) { Text("254 bölge içindeki sırasını göster") }
@@ -240,15 +237,12 @@ fun CompareScreen(vm: MainViewModel) {
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Header("Bölge kıyaslaması", { vm.back() }, { vm.openCompare(refresh = true) })
+        Header("Ülke Sıralaması", { vm.back() }, { vm.openCompare(refresh = true) })
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selected = place == 1, onClick = { place = 1; toTop() }, label = { Text("1.'ler") })
             FilterChip(selected = place == 200, onClick = { place = 200; toTop() }, label = { Text("200.'ler") })
             Spacer(Modifier.weight(1f))
             SortButton(descending) { descending = !descending; toTop() }
-        }
-        Button(onClick = { vm.openPower() }, modifier = Modifier.fillMaxWidth()) {
-            Text("💪 Ülke Gücü (toplam / ortalama)")
         }
         val range = rankFilter(max = REGIONS.size, showAll = true)
 

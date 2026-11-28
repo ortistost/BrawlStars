@@ -161,7 +161,9 @@ class ProfileViewModel : ViewModel() {
     var brawlerError by mutableStateOf<String?>(null)
         private set
 
-    val active: Boolean get() = searching || tag != null
+    var brawler by mutableStateOf<Brawler?>(null)
+
+    val active: Boolean get() = searching || tag != null || brawler != null
 
     /** Resmi API enderlik vermiyor; BrawlAPI'den (üçüncü taraf, key gönderilmez) alınır. */
     var rarities by mutableStateOf<Map<Int, Rarity>>(emptyMap())
@@ -227,6 +229,8 @@ class ProfileViewModel : ViewModel() {
         if (tag != null) {
             job?.cancel()
             tag = null
+        } else if (brawler != null) {
+            brawler = null
         } else {
             searching = false
         }
@@ -235,7 +239,12 @@ class ProfileViewModel : ViewModel() {
 
 @Composable
 fun ProfileScreens(vm: MainViewModel, profiles: ProfileViewModel, clubs: ClubViewModel) {
-    if (profiles.tag != null) ProfileScreen(vm, profiles, clubs) else SearchScreen(vm, profiles, clubs)
+    val brawler = profiles.brawler
+    when {
+        profiles.tag != null -> ProfileScreen(vm, profiles, clubs)
+        brawler != null -> BrawlerScreen(vm, profiles, brawler)
+        else -> SearchScreen(vm, profiles, clubs)
+    }
 }
 
 private data class Past(val club: Boolean, val tag: String, val name: String, val icon: Int, val trophies: Int)
@@ -407,7 +416,7 @@ fun BrawlerList(vm: MainViewModel, profiles: ProfileViewModel) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(list) { BrawlerCell(it, rarities[it.id]?.name, false, null) }
+        items(list) { BrawlerCell(it, rarities[it.id]?.name, false) { profiles.brawler = it } }
     }
 }
 

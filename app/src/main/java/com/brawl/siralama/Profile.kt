@@ -29,6 +29,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import androidx.compose.foundation.lazy.items as columnItems
+import java.util.Locale
+import org.json.JSONArray
+import okhttp3.Request
+import okhttp3.OkHttpClient
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.lazy.LazyColumn
+import android.content.Context
 
 data class Brawler(val id: Int, val name: String)
 
@@ -59,6 +69,46 @@ data class Profile(
     val brawlers: List<OwnedBrawler>,
     val fields: String,
 )
+
+data class Rarity(val order: Int, val name: String)
+
+/** Oyuna henüz gelmemiş karakterler gösterilmez. */
+private val HIDDEN = setOf("RUBY", "REY")
+
+private val RARITIES = mapOf(
+    "common" to Rarity(0, "Başlangıç"),
+    "starting" to Rarity(0, "Başlangıç"),
+    "rare" to Rarity(1, "Nadir"),
+    "super rare" to Rarity(2, "Süper Nadir"),
+    "epic" to Rarity(3, "Epik"),
+    "mythic" to Rarity(4, "Gizemli"),
+    "legendary" to Rarity(5, "Efsanevi"),
+    "ultra legendary" to Rarity(6, "Ultra Efsanevi"),
+)
+
+private suspend fun fetchRarities(): Map<Int, Rarity> = withContext(Dispatchers.IO) {
+    val client = OkHttpClient()
+    for (url in listOf("https://api.brawlapi.com/v1/brawlers", "https://api.brawlify.com/v1/brawlers")) {
+        try {
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                val array = JSONObject(response.body?.string().orEmpty()).getJSONArray("list")
+                val result = HashMap<Int, Rarity>()
+                for (i in 0 until array.length()) {
+                    val b = array.getJSONObject(i)
+                    val name = b.optJSONObject("rarity")?.optString("name").orEmpty()
+                    val rarity = RARITIES[name.lowercase(Locale.ROOT)]
+                    if (rarity != null) result[b.getInt("id")] = rarity
+                }
+                if (result.isNotEmpty()) return@withContext result
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Sıradaki adresi dene.
+        }
+    }
+    emptyMap<Int, Rarity>()
+}
 
 /** API'de olmayan alan 0 sayılmasın diye null döner. */
 private fun JSONObject.intOrNull(vararg names: String): Int? =
@@ -113,6 +163,17 @@ class ProfileViewModel : ViewModel() {
 
     val active: Boolean get() = searching || tag != null
 
+    /** Resmi API enderlik vermiyor; BrawlAPI'den (üçüncü taraf, key gönderilmez) alınır. */
+    var rarities by mutableStateOf<Map<Int, Rarity>>(emptyMap())
+        private set
+
+    fun loadRarities() {
+        if (rarities.isNotEmpty()) return
+        viewModelScope.launch {
+            rarities = fetchRarities()
+        }
+    }
+
     private var job: Job? = null
 
     fun loadBrawlers(apiKey: String, proxy: Boolean) {
@@ -129,7 +190,7 @@ class ProfileViewModel : ViewModel() {
                 brawlers = (0 until items.length()).map { i ->
                     val b = items.getJSONObject(i)
                     Brawler(b.getInt("id"), b.optString("name"))
-                }.sortedBy { it.name }
+                }.filterNot { it.name.uppercase(Locale.ROOT) in HIDDEN }.sortedBy { it.name }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -177,15 +238,57 @@ fun ProfileScreens(vm: MainViewModel, profiles: ProfileViewModel, clubs: ClubVie
     if (profiles.tag != null) ProfileScreen(vm, profiles, clubs) else SearchScreen(vm, profiles, clubs)
 }
 
+private data class Past(val club: Boolean, val tag: String, val name: String, val icon: Int, val trophies: Int)
+
+private fun readHistory(context: Context): List<Past> = try {
+    val array = JSONArray(context.getSharedPreferences("gecmis", Context.MODE_PRIVATE).getString("liste", "[]"))
+    (0 until array.length()).map { i ->
+        val o = array.getJSONObject(i)
+        Past(o.getBoolean("club"), o.getString("tag"), o.getString("name"), o.getInt("icon"), o.getInt("trophies"))
+    }
+} catch (e: Exception) {
+    emptyList()
+}
+
+private fun saveHistory(context: Context, item: Past) {
+    val list = (listOf(item) + readHistory(context).filterNot { it.tag == item.tag && it.club == item.club }).take(30)
+    val array = JSONArray()
+    list.forEach {
+        array.put(
+            JSONObject().put("club", it.club).put("tag", it.tag).put("name", it.name)
+                .put("icon", it.icon).put("trophies", it.trophies),
+        )
+    }
+    context.getSharedPreferences("gecmis", Context.MODE_PRIVATE).edit().putString("liste", array.toString()).apply()
+}
+
+/** Arama ekranından açılan hesap ve kulüpleri geçmişe yazar. */
+@Composable
+fun HistoryRecorder(profiles: ProfileViewModel, clubs: ClubViewModel) {
+    val context = LocalContext.current
+    val p = profiles.profile
+    LaunchedEffect(p) {
+        if (p != null && profiles.searching) saveHistory(context, Past(false, p.tag, p.name, p.iconId, p.trophies))
+    }
+    val c = clubs.club
+    LaunchedEffect(c) {
+        if (c != null && profiles.searching && profiles.tag == null && clubs.clubTag != null) {
+            saveHistory(context, Past(true, c.tag, c.name, c.badgeId, c.trophies))
+        }
+    }
+}
+
 @Composable
 private fun SearchScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: ClubViewModel) {
     var text by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val history = remember { readHistory(context) }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         TextButton(onClick = { profiles.back() }) { Text("← Geri") }
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
-            label = { Text("Etiket (#XXXX)") },
+            label = { Text("Etiket") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -193,14 +296,41 @@ private fun SearchScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: C
             Button(
                 onClick = { profiles.open(vm.apiKey, vm.useProxy, text) },
                 modifier = Modifier.weight(1f),
-            ) { Text("Hesap ara") }
+            ) { Text("Hesap") }
             Button(
                 onClick = {
                     val clean = cleanTag(text)
                     if (clean.isNotEmpty()) clubs.openByTag(vm.apiKey, vm.useProxy, "#$clean")
                 },
                 modifier = Modifier.weight(1f),
-            ) { Text("Kulüp ara") }
+            ) { Text("Kulüp") }
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+            columnItems(history) { past ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .border(1.dp, Color(0xFFCCCCCC), RoundedCornerShape(8.dp))
+                        .clickable {
+                            if (past.club) clubs.openByTag(vm.apiKey, vm.useProxy, past.tag)
+                            else profiles.open(vm.apiKey, vm.useProxy, past.tag)
+                        }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = if (past.club) "https://cdn.brawlify.com/club-badges/regular/${past.icon}.png"
+                        else BrawlApi.iconUrl(past.icon),
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(past.name.replace(Regex("<[^>]*>"), ""), fontWeight = FontWeight.Bold)
+                        Text("${past.tag} · ${if (past.club) "Kulüp" else "Hesap"}", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    Text("🏆 ${past.trophies}", fontSize = 13.sp)
+                }
+            }
         }
     }
 }
@@ -230,10 +360,14 @@ private fun BrawlerCell(brawler: Brawler, line: String?, faded: Boolean, onClick
     }
 }
 
-/** Ana ekrandaki Karakterler sekmesi. */
+/** Ana ekrandaki Karakter sekmesi. */
 @Composable
 fun BrawlerList(vm: MainViewModel, profiles: ProfileViewModel) {
     LaunchedEffect(vm.apiKey.isBlank()) { profiles.loadBrawlers(vm.apiKey, vm.useProxy) }
+    LaunchedEffect(Unit) { profiles.loadRarities() }
+    var byName by rememberSaveable { mutableStateOf(false) }
+    var ascending by rememberSaveable { mutableStateOf(true) }
+
     val error = profiles.brawlerError
     if (profiles.brawlers.isEmpty()) {
         Column {
@@ -242,15 +376,38 @@ fun BrawlerList(vm: MainViewModel, profiles: ProfileViewModel) {
                 TextButton(onClick = { profiles.loadBrawlers(vm.apiKey, vm.useProxy) }) { Text("Tekrar dene") }
             }
         }
+        return
+    }
+    val rarities = profiles.rarities
+    val base = if (byName) {
+        profiles.brawlers.sortedBy { it.name }
     } else {
-        Text("${profiles.brawlers.size} karakter", fontWeight = FontWeight.Bold)
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(84.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            items(profiles.brawlers) { BrawlerCell(it, null, false, null) }
+        profiles.brawlers.sortedWith(compareBy<Brawler> { rarities[it.id]?.order ?: 99 }.thenBy { it.name })
+    }
+    val list = if (ascending) base else base.asReversed()
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = !byName, onClick = { byName = false }, label = { Text("Enderlik") })
+        FilterChip(selected = byName, onClick = { byName = true }, label = { Text("A–Z") })
+        Spacer(Modifier.weight(1f))
+        OutlinedButton(onClick = { ascending = !ascending }) {
+            Text(
+                if (byName) (if (ascending) "A → Z" else "Z → A")
+                else (if (ascending) "↑ Düşükten" else "↓ Yüksekten"),
+            )
         }
+    }
+    Text("${list.size} karakter", fontWeight = FontWeight.Bold)
+    if (!byName && rarities.isEmpty()) {
+        Text("Enderlik bilgisi alınamadı ya da yükleniyor.", fontSize = 12.sp, color = Color.Gray)
+        TextButton(onClick = { profiles.loadRarities() }) { Text("Tekrar dene") }
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(84.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(list) { BrawlerCell(it, rarities[it.id]?.name, false, null) }
     }
 }
 
@@ -356,32 +513,36 @@ private fun Stat(label: String, value: String?) {
     }
 }
 
-/** Global sıralamalarda ülke seçimi. "Sadece o" açıksa seçilen ülkeyi döndürür. */
+/** Global sıralamalarda ülke seçimi. "Sadece o" ancak bir ülke tam seçiliyken basılabilir. */
 @Composable
 fun countryFilter(): Region? {
     var text by rememberSaveable { mutableStateOf("") }
     var only by rememberSaveable { mutableStateOf(false) }
-    val found = if (text.isBlank()) emptyList() else REGIONS.filter { matches(it, text) }
     val q = normalizeText(text.trim())
+    val found = if (q.isEmpty()) emptyList() else REGIONS.filter { matches(it, text) }
     val exact = found.firstOrNull { normalizeText(it.en) == q || normalizeText(it.tr) == q }
-    val chosen = exact ?: found.firstOrNull()
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it },
-            placeholder = { Text("Ülke ara") },
+            onValueChange = { text = it; only = false },
+            placeholder = { Text("Search / Ara") },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        FilterChip(selected = only, onClick = { only = !only }, label = { Text("Sadece o") })
+        FilterChip(
+            selected = only && exact != null,
+            enabled = exact != null,
+            onClick = { only = !only },
+            label = { Text("Sadece o") },
+        )
     }
-    if (exact == null && found.size > 1) {
+    if (exact == null && found.isNotEmpty()) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             found.take(8).forEach { r -> AssistChip(onClick = { text = r.en }, label = { Text(r.en) }) }
         }
     }
-    if (chosen != null) Text("Seçili: ${chosen.en} / ${chosen.tr}", fontSize = 12.sp)
-    return if (only) chosen else null
+    if (exact != null) Text("Seçili: ${exact.en} / ${exact.tr}", fontSize = 12.sp)
+    return if (only) exact else null
 }

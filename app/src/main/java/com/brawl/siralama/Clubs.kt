@@ -406,6 +406,7 @@ private fun ClubCompare(clubs: ClubViewModel) {
         else entries.filter { it.first in range && matches(it.second.first, query) }
         val shown = if (descending) filtered else filtered.asReversed()
 
+        CountrySummary(shown.map { listOf(it.second.first) })
         ClubScanStatus(clubs)
         Text("${entries.size} bölge sıralandı", fontSize = 12.sp, color = Color.Gray)
 
@@ -489,6 +490,18 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
             .filter { order == null || it.tag in order }
             .filter { wanted.isEmpty() || normalizeText(it.name.replace(Regex("<[^>]*>"), "")).contains(wanted) }
         if (order != null) Text("Global ilk 200'de ${order.size} kulüp, listede ${shown.size}", fontSize = 12.sp)
+
+        if (region == GLOBAL) {
+            // Bir kulüp birden fazla listede olabildiği için her listesi ayrı sayılır.
+            val byTag = remember(clubs.boards) {
+                val result = HashMap<String, MutableList<Region>>()
+                REGIONS.forEach { r ->
+                    clubs.boards[r.code]?.forEach { result.getOrPut(it.tag) { mutableListOf() }.add(r) }
+                }
+                result
+            }
+            CountrySummary(shown.map { byTag[it.tag].orEmpty() })
+        }
 
         val error = clubs.error
         when {

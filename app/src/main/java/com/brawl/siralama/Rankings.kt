@@ -195,7 +195,11 @@ fun RankingScreen(vm: MainViewModel, region: Region) {
         } else {
             vm.players.filter { homes[it.tag]?.region == country }.mapIndexed { i, p -> p.tag to (i + 1) }.toMap()
         }
-        val visible = if (order == null) shown else shown.filter { it.tag in order }
+        val wanted = nameSearch("Oyuncu adı")
+        val visible = shown.filter {
+            (order == null || it.tag in order) && normalizeText(it.name).contains(wanted)
+        }
+        if (region == GLOBAL) CountrySummary(visible.map { listOfNotNull(homes[it.tag]?.region) })
         if (order != null) Text("Global ilk 200'de ${order.size} oyuncu, listede ${visible.size}", fontSize = 12.sp)
         if (region == GLOBAL) ScanStatus(vm) else RegionStats(vm, region)
 
@@ -259,6 +263,7 @@ fun CompareScreen(vm: MainViewModel) {
         val shown = if (descending) filtered else filtered.asReversed()
         val without = vm.boards.values.count { list -> list.none { it.rank == place } }
 
+        CountrySummary(shown.map { listOf(it.region) })
         ScanStatus(vm)
         Text(
             "${entries.size} bölge sıralandı" +
@@ -287,13 +292,14 @@ fun CompareScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun PlayerRow(
+fun PlayerRow(
     position: Int,
     player: Player,
     home: Region?,
     homeRank: Int?,
     searching: Boolean,
     inCountry: Int? = null,
+    showHome: Boolean = true,
 ) {
     Row(
         Modifier.fillMaxWidth()
@@ -311,7 +317,7 @@ private fun PlayerRow(
         Column(Modifier.weight(1f)) {
             Text(player.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("🏆 ${player.trophies}", fontSize = 13.sp)
-            Text(
+            if (showHome) Text(
                 when {
                     home != null -> "${home.en} / ${home.tr} (${home.code})"
                     searching -> "Bölge aranıyor…"
@@ -326,7 +332,7 @@ private fun PlayerRow(
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Flag(home)
+            if (showHome) Flag(home)
             if (inCountry != null) Text("$inCountry.", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
     }

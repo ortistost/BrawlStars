@@ -81,6 +81,10 @@ data class Profile(
     val clubName: String?,
     val brawlers: List<OwnedBrawler>,
     val fields: String,
+    val bestElo: Int?,
+    val seasonElo: Int?,
+    val expLevel: Int?,
+    val expPoints: Int?,
 )
 
 data class Rarity(val order: Int, val name: String)
@@ -226,7 +230,7 @@ private fun whenText(time: Instant?): String {
 private fun JSONObject.intOrNull(vararg names: String): Int? =
     names.firstOrNull { has(it) }?.let { optInt(it) }
 
-private fun parseProfile(body: String): Profile {
+fun parseProfile(body: String): Profile {
     val o = JSONObject(body)
     val array = o.getJSONArray("brawlers")
     val owned = (0 until array.length()).map { i ->
@@ -256,6 +260,10 @@ private fun parseProfile(body: String): Profile {
         clubName = club?.optString("name"),
         brawlers = owned,
         fields = o.keys().asSequence().joinToString(", "),
+        bestElo = o.intOrNull("highestAllTimeRankedElo"),
+        seasonElo = o.intOrNull("highestSeasonRankedElo"),
+        expLevel = o.intOrNull("expLevel"),
+        expPoints = o.intOrNull("expPoints"),
     )
 }
 
@@ -447,7 +455,7 @@ private fun SearchScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: C
             columnItems(history) { past ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .border(1.dp, Color(0xFFCCCCCC), RoundedCornerShape(8.dp))
+                        .card()
                         .clickable {
                             if (past.club) clubs.openByTag(vm.apiKey, vm.useProxy, past.tag)
                             else profiles.open(vm.apiKey, vm.useProxy, past.tag)
@@ -486,7 +494,7 @@ fun BrawlerIcon(id: Int, size: Int) {
 private fun BrawlerCell(brawler: Brawler, line: String?, faded: Boolean, onClick: (() -> Unit)?) {
     Column(
         Modifier
-            .border(1.dp, Color(0xFFCCCCCC), RoundedCornerShape(8.dp))
+            .card()
             .clickable(enabled = onClick != null) { onClick?.invoke() }
             .alpha(if (faded) 0.35f else 1f)
             .padding(6.dp),
@@ -600,6 +608,8 @@ private fun ProfileScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: 
                         Stat("Toplam kupa", "${p.trophies}")
                         Stat("En yüksek kupa", "${p.highest}")
                         Stat("Prestij", p.prestige?.toString())
+                        Stat("EXP seviyesi", p.expLevel?.toString())
+                        Stat("EXP puanı", p.expPoints?.toString())
                         Stat("Solo zaferi", "${p.solo}")
                         Stat("Duo zaferi", "${p.duo}")
                         Stat("3'e 3 zaferi", "${p.team}")

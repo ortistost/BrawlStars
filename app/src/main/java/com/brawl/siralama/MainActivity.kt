@@ -89,7 +89,7 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
             }
             if (showKey) ApiKeyBar(vm)
             OutlinedButton(onClick = { profiles.searching = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Ara")
+                Text("🔍 Ara (Hesap/Kulüp)")
             }
             when (section) {
                 0 -> {
@@ -163,12 +163,11 @@ private fun RegionList(
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Hepsi", fontSize = 13.sp, color = Color.Gray)
         Text("${REGIONS.size + 1}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("(1+${REGIONS.size})", fontSize = 12.sp, color = Color.Gray)
     }
     OutlinedTextField(
         value = query,
         onValueChange = { onQuery(it); scope.launch { listState.scrollToItem(0) } },
-        placeholder = { Text("Search / Ara") },
+        placeholder = { Text("🔍 Bul") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )

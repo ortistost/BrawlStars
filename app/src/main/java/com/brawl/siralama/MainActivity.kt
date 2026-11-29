@@ -124,7 +124,10 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
                         query, { query = it }, listState,
                     )
                 }
-                2 -> BrawlerList(vm, profiles)
+                2 -> {
+                    BrawlerTotals(vm, profiles)
+                    BrawlerList(vm, profiles)
+                }
                 else -> Records(vm, profiles)
             }
         }

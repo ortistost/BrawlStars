@@ -61,7 +61,7 @@ fun nameSearch(label: String): String {
         value = query,
         onValueChange = { query = it },
         label = { Text(label) },
-        placeholder = { Text("Search / Ara") },
+        placeholder = { Text("🔍 Bul") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -150,7 +150,7 @@ fun BrawlerScreen(vm: MainViewModel, profiles: ProfileViewModel, brawler: Brawle
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text("Search / Ara") },
+                        placeholder = { Text("🔍 Bul") },
                         singleLine = true,
                     )
                     LazyColumn(Modifier.heightIn(max = 360.dp)) {

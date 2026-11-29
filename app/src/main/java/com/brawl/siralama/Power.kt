@@ -86,7 +86,7 @@ fun PowerScreen(vm: MainViewModel) {
 private fun StrengthRow(position: Int, s: Strength) {
     Row(
         Modifier.fillMaxWidth()
-            .border(2.dp, Color(0xFF111111), RoundedCornerShape(6.dp))
+            .card()
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

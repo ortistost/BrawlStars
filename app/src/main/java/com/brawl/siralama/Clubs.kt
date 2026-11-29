@@ -348,7 +348,7 @@ private fun roleName(role: String) = when (role) {
     else -> role
 }
 
-private val CARD = Modifier.fillMaxWidth().border(2.dp, Color(0xFF111111), RoundedCornerShape(6.dp))
+private val CARD = Modifier.fillMaxWidth().card()
 
 @Composable
 fun ClubScreen(vm: MainViewModel, clubs: ClubViewModel) {

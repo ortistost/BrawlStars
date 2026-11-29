@@ -85,12 +85,19 @@ data class Profile(
     val seasonElo: Int?,
     val expLevel: Int?,
     val expPoints: Int?,
+    val fame: String?,
+    val nowRank: String?,
 )
 
 data class Rarity(val order: Int, val name: String)
 
 /** Oyuna henüz gelmemiş karakterler gösterilmez. */
 private val HIDDEN = setOf("RUBY", "REY")
+
+private val ROLES = mapOf(
+    "tank" to "Tank", "damage dealer" to "Yüksek Hasar", "assassin" to "Suikastçı",
+    "marksman" to "Keskin Nişancı", "artillery" to "Atıcı", "support" to "Destek", "controller" to "Kontrol",
+)
 
 private val RARITIES = mapOf(
     "common" to Rarity(0, "Başlangıç"),
@@ -114,7 +121,13 @@ private suspend fun fetchRarities(): Map<Int, Rarity> = withContext(Dispatchers.
                     val b = array.getJSONObject(i)
                     val name = b.optJSONObject("rarity")?.optString("name").orEmpty()
                     val rarity = RARITIES[name.lowercase(Locale.ROOT)]
-                    if (rarity != null) result[b.getInt("id")] = rarity
+                    val role = b.optJSONObject("class")?.optString("name").orEmpty()
+                    val roleTr = ROLES[role.lowercase(Locale.ROOT)] ?: role
+                    if (rarity != null) {
+                        result[b.getInt("id")] =
+                            if (roleTr.isBlank() || roleTr == "Unknown") rarity
+                            else rarity.copy(name = "${rarity.name} · $roleTr")
+                    }
                 }
                 if (result.isNotEmpty()) return@withContext result
             }
@@ -264,6 +277,11 @@ fun parseProfile(body: String): Profile {
         seasonElo = o.intOrNull("highestSeasonRankedElo"),
         expLevel = o.intOrNull("expLevel"),
         expPoints = o.intOrNull("expPoints"),
+        fame = listOfNotNull(
+            o.optString("fameTierName").ifBlank { null },
+            o.intOrNull("fame")?.toString(),
+        ).joinToString(" · ").ifBlank { null },
+        nowRank = o.ranked("ranked"),
     )
 }
 
@@ -619,6 +637,8 @@ private fun ProfileScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: 
                                 Stat(label, if (battles == null) "yükleniyor / alınamadı"
                                 else whenText(battles.firstOrNull { it.win == kind }?.time))
                             }
+                        Stat("Ranked: şu an", p.nowRank)
+                        Stat("Fame", p.fame)
                         Stat("Ranked: bu sezonun en yükseği", p.seasonRank)
                         Stat("Ranked: tüm zamanların en yükseği", p.bestRank)
                         Stat("Maks. kazanma serisi", p.maxStreak?.toString())

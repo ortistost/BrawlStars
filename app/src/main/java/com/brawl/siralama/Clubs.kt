@@ -258,7 +258,7 @@ fun regionSearch(): String {
     OutlinedTextField(
         value = query,
         onValueChange = { query = it },
-        placeholder = { Text("Search / Ara") },
+        placeholder = { Text("🔍 Bul") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -278,7 +278,7 @@ private val PRESETS = listOf(
 private val TAG = Regex("<c([0-9a-fA-F]{6}|[1-9])>|</?c[^>]*>")
 
 /** Kulüp adındaki <cRRGGBB>…</c> gibi renk kodlarını renkli yazıya çevirir. */
-private fun colorName(raw: String): Pair<AnnotatedString, Boolean> {
+fun colorName(raw: String): Pair<AnnotatedString, Boolean> {
     var color: Color? = null
     var colored = false
     var start = 0
@@ -316,7 +316,7 @@ private fun memberColor(value: String): Color? {
 
 /** Renkli isimler okunabilsin diye koyu zemine yazılır. */
 @Composable
-private fun Name(text: AnnotatedString, color: Color?, colored: Boolean) {
+fun Name(text: AnnotatedString, color: Color?, colored: Boolean) {
     Text(
         text,
         color = color ?: if (colored) Color.White else Color(0xFF111111),
@@ -480,7 +480,7 @@ private fun ClubRanking(clubs: ClubViewModel, region: Region) {
             value = nameQuery,
             onValueChange = { nameQuery = it },
             label = { Text("Kulüp adı") },
-            placeholder = { Text("Search / Ara") },
+            placeholder = { Text("🔍 Bul") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

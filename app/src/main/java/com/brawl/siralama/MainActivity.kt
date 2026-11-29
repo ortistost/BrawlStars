@@ -35,10 +35,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF111111))) {
-                Surface(Modifier.fillMaxSize(), color = Color.White) {
-                    Box(Modifier.safeDrawingPadding()) { App(vm, clubs, profiles) }
-                }
+            AppTheme {
+                val screen = listOf(
+                    vm.selected, vm.comparing, vm.power, clubs.region, clubs.compare,
+                    clubs.clubTag, profiles.searching, profiles.tag, profiles.brawler,
+                )
+                Box(Modifier.safeDrawingPadding().appear(screen)) { App(vm, clubs, profiles) }
             }
         }
     }
@@ -53,6 +55,7 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
     val listState = rememberLazyListState()
 
     var more by rememberSaveable { mutableStateOf(false) }
+    var clubPower by remember { mutableStateOf(false) }
     HistoryRecorder(profiles, clubs)
 
     val region = vm.selected
@@ -75,11 +78,11 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
         }
         else -> Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Kupa", "Kulüp", "Karakter").forEachIndexed { i, label ->
+                listOf("Kupa", "Kulüp", "Karakter", "Rekor").forEachIndexed { i, label ->
                     FilterChip(
                         selected = section == i,
                         onClick = { section = i },
-                        label = { Text(label, fontSize = 12.sp, maxLines = 1) },
+                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -111,13 +114,18 @@ private fun App(vm: MainViewModel, clubs: ClubViewModel, profiles: ProfileViewMo
                         ) {
                             Text("🏆 Ülke Sıralaması", fontSize = 12.sp)
                         }
+                        Button(onClick = { clubPower = true }, modifier = Modifier.weight(1f)) {
+                            Text("🏆 Ülke Gücü", fontSize = 12.sp)
+                        }
                     }
+                    if (clubPower) ScanDialog(vm, "Kulüp Ülke Gücü", "clubs") { clubPower = false }
                     RegionList(
                         { clubs.openRegion(vm.apiKey, vm.useProxy, it) },
                         query, { query = it }, listState,
                     )
                 }
-                else -> BrawlerList(vm, profiles)
+                2 -> BrawlerList(vm, profiles)
+                else -> Records(vm, profiles)
             }
         }
     }
@@ -182,7 +190,7 @@ private fun RegionList(
             items(shown, key = { it.code }) { region ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .border(2.dp, Color(0xFF111111), RoundedCornerShape(6.dp))
+                        .card()
                         .clickable { onOpen(region) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

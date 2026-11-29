@@ -29,6 +29,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.time.temporal.ChronoUnit
+import java.time.format.DateTimeFormatter
+import java.time.ZoneId
+import java.time.OffsetDateTime
+import java.time.Instant
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items as columnItems
 import java.util.Locale
 import org.json.JSONArray
@@ -51,6 +57,11 @@ data class OwnedBrawler(
     val rank: Int,
     val prestige: Int?,
     val maxStreak: Int?,
+    val gadgets: List<String>,
+    val starPowers: List<String>,
+    val gears: List<String>,
+    val hypers: List<String>,
+    val buffies: List<String>,
 )
 
 data class Profile(
@@ -60,10 +71,12 @@ data class Profile(
     val trophies: Int,
     val highest: Int,
     val prestige: Int?,
-    val showdown: Int,
+    val solo: Int,
+    val duo: Int,
     val team: Int,
+    val seasonRank: String?,
+    val bestRank: String?,
     val maxStreak: Int?,
-    val recordPoints: Int?,
     val clubTag: String?,
     val clubName: String?,
     val brawlers: List<OwnedBrawler>,
@@ -110,6 +123,105 @@ private suspend fun fetchRarities(): Map<Int, Rarity> = withContext(Dispatchers.
     emptyMap<Int, Rarity>()
 }
 
+private fun JSONObject.names(field: String): List<String> {
+    val array = optJSONArray(field) ?: return emptyList()
+    return (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+}
+
+/** "buffies" alanı varsa açık olanların adları. */
+private fun JSONObject.buffies(): List<String> {
+    val o = optJSONObject("buffies") ?: return names("buffies")
+    return o.keys().asSequence().filter { o.optBoolean(it) }.map {
+        when (it) {
+            "gadget" -> "Aksesuar"
+            "starPower" -> "Yıldız Gücü"
+            "hyperCharge" -> "Hiperşarj"
+            else -> it
+        }
+    }.toList()
+}
+
+private val RANK_WORDS = listOf(
+    "bronze" to "Bronz", "silver" to "Gümüş", "gold" to "Altın", "diamond" to "Elmas",
+    "mythic" to "Gizemli", "legendary" to "Efsanevi", "masters" to "Ustalar",
+)
+
+/** Ranked adı ve elosu, örn. "Efsanevi I · 4800 elo". Alan yoksa null. */
+private fun JSONObject.ranked(prefix: String): String? {
+    var name = optString("${prefix}RankName")
+    RANK_WORDS.forEach { (en, tr) -> name = name.replace(en, tr, ignoreCase = true) }
+    val elo = intOrNull("${prefix}Elo")
+    if (name.isBlank() && elo == null) return null
+    return listOfNotNull(name.ifBlank { null }, elo?.let { "$it elo" }).joinToString(" · ")
+}
+
+/** Savaş günlüğündeki bir maç: ne zaman, hangi karakterle, hangi tür zafer. */
+data class Battle(val time: Instant, val brawlerIds: List<Int>, val win: String?)
+
+private val BATTLE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss.SSSX")
+
+private fun parseBattles(body: String, tag: String): List<Battle> {
+    val items = JSONObject(body).getJSONArray("items")
+    return (0 until items.length()).mapNotNull { i ->
+        val item = items.getJSONObject(i)
+        val battle = item.optJSONObject("battle") ?: return@mapNotNull null
+        val time = try {
+            OffsetDateTime.parse(item.getString("battleTime"), BATTLE_TIME).toInstant()
+        } catch (e: Exception) {
+            return@mapNotNull null
+        }
+        val players = mutableListOf<JSONObject>()
+        val teams = battle.optJSONArray("teams")
+        if (teams != null) {
+            for (t in 0 until teams.length()) {
+                val team = teams.getJSONArray(t)
+                for (p in 0 until team.length()) players.add(team.getJSONObject(p))
+            }
+        }
+        val solo = battle.optJSONArray("players")
+        if (solo != null) for (p in 0 until solo.length()) players.add(solo.getJSONObject(p))
+        val me = players.firstOrNull { it.optString("tag") == tag } ?: return@mapNotNull null
+
+        val ids = mutableListOf<Int>()
+        me.optJSONObject("brawler")?.let { ids.add(it.optInt("id")) }
+        val many = me.optJSONArray("brawlers")
+        if (many != null) for (b in 0 until many.length()) ids.add(many.getJSONObject(b).optInt("id"))
+
+        val mode = battle.optString("mode")
+        val rank = battle.optInt("rank", 99)
+        val won = battle.optString("result") == "victory"
+        val win = when {
+            mode == "soloShowdown" -> if (rank <= 4) "solo" else null
+            mode == "duoShowdown" -> if (rank <= 2) "duo" else null
+            won && teams?.optJSONArray(0)?.length() == 3 -> "team"
+            else -> null
+        }
+        Battle(time, ids, win)
+    }.sortedByDescending { it.time }
+}
+
+/** "29.11.2026 17:30 (2 gün 3 saat 5 dk önce)" */
+private fun whenText(time: Instant?): String {
+    if (time == null) return "son maçlarda yok"
+    val zone = ZoneId.systemDefault()
+    var from = time.atZone(zone)
+    val now = Instant.now().atZone(zone)
+    val parts = mutableListOf<String>()
+    listOf(
+        ChronoUnit.YEARS to "yıl", ChronoUnit.MONTHS to "ay", ChronoUnit.DAYS to "gün",
+        ChronoUnit.HOURS to "saat", ChronoUnit.MINUTES to "dk",
+    ).forEach { (unit, label) ->
+        val n = unit.between(from, now)
+        if (n > 0) {
+            parts.add("$n $label")
+            from = from.plus(n, unit)
+        }
+    }
+    val date = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").format(time.atZone(zone))
+    val ago = if (parts.isEmpty()) "az önce" else parts.joinToString(" ") + " önce"
+    return "$date\n($ago)"
+}
+
 /** API'de olmayan alan 0 sayılmasın diye null döner. */
 private fun JSONObject.intOrNull(vararg names: String): Int? =
     names.firstOrNull { has(it) }?.let { optInt(it) }
@@ -123,6 +235,7 @@ private fun parseProfile(body: String): Profile {
             b.getInt("id"), b.optString("name"), b.optInt("trophies"), b.optInt("highestTrophies"),
             b.optInt("power"), b.optInt("rank"),
             b.intOrNull("prestigeLevel"), b.intOrNull("maxWinStreak"),
+            b.names("gadgets"), b.names("starPowers"), b.names("gears"), b.names("hyperCharges"), b.buffies(),
         )
     }
     val club = o.optJSONObject("club")?.takeIf { it.has("tag") }
@@ -133,10 +246,12 @@ private fun parseProfile(body: String): Profile {
         trophies = o.optInt("trophies"),
         highest = o.optInt("highestTrophies"),
         prestige = o.intOrNull("totalPrestigeLevel"),
-        showdown = o.optInt("soloVictories") + o.optInt("duoVictories"),
+        solo = o.optInt("soloVictories"),
+        duo = o.optInt("duoVictories"),
         team = o.optInt("3vs3Victories"),
+        seasonRank = o.ranked("highestSeasonRanked"),
+        bestRank = o.ranked("highestAllTimeRanked"),
         maxStreak = o.intOrNull("maxWinStreak") ?: owned.mapNotNull { it.maxStreak }.maxOrNull(),
-        recordPoints = o.intOrNull("recordPoints", "totalRecordPoints"),
         clubTag = club?.optString("tag"),
         clubName = club?.optString("name"),
         brawlers = owned,
@@ -178,6 +293,10 @@ class ProfileViewModel : ViewModel() {
 
     private var job: Job? = null
 
+    /** Son maçlar (API yaklaşık son 25 maçı verir). Gelmediyse null. */
+    var battles by mutableStateOf<List<Battle>?>(null)
+        private set
+
     fun loadBrawlers(apiKey: String, proxy: Boolean) {
         if (brawlers.isNotEmpty()) return
         val key = apiKey.filterNot { it.isWhitespace() }
@@ -208,7 +327,9 @@ class ProfileViewModel : ViewModel() {
         job?.cancel()
         tag = clean
         profile = null
+        battles = null
         error = null
+        loadRarities()
         val key = apiKey.filterNot { it.isWhitespace() }
         if (key.isEmpty()) {
             error = "Önce API key gir"
@@ -216,7 +337,15 @@ class ProfileViewModel : ViewModel() {
         }
         job = viewModelScope.launch {
             try {
-                profile = parseProfile(BrawlApi.get(key, proxy, "players/%23$clean"))
+                val found = parseProfile(BrawlApi.get(key, proxy, "players/%23$clean"))
+                profile = found
+                battles = try {
+                    parseBattles(BrawlApi.get(key, proxy, "players/%23$clean/battlelog"), found.tag)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -393,7 +522,8 @@ fun BrawlerList(vm: MainViewModel, profiles: ProfileViewModel) {
     } else {
         profiles.brawlers.sortedWith(compareBy<Brawler> { rarities[it.id]?.order ?: 99 }.thenBy { it.name })
     }
-    val list = if (ascending) base else base.asReversed()
+    val wanted = nameSearch("Savaşçı")
+    val list = (if (ascending) base else base.asReversed()).filter { normalizeText(it.name).contains(wanted) }
 
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(selected = !byName, onClick = { byName = false }, label = { Text("Enderlik") })
@@ -459,7 +589,10 @@ private fun ProfileScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: 
                         val clubTag = p.clubTag
                         if (clubTag != null) {
                             OutlinedButton(onClick = { clubs.openByTag(vm.apiKey, vm.useProxy, clubTag) }) {
-                                Text("Kulüp: ${p.clubName} ›")
+                                val (name, colored) = colorName(p.clubName.orEmpty())
+                                Text("Kulüp: ")
+                                Name(name, null, colored)
+                                Text(" ›")
                             }
                         } else {
                             Text("Kulüpte değil")
@@ -467,14 +600,28 @@ private fun ProfileScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: 
                         Stat("Toplam kupa", "${p.trophies}")
                         Stat("En yüksek kupa", "${p.highest}")
                         Stat("Prestij", p.prestige?.toString())
-                        Stat("Hesaplaşma zaferi", "${p.showdown}")
+                        Stat("Solo zaferi", "${p.solo}")
+                        Stat("Duo zaferi", "${p.duo}")
                         Stat("3'e 3 zaferi", "${p.team}")
+                        val battles = profiles.battles
+                        listOf("solo" to "Son solo zaferi", "duo" to "Son duo zaferi", "team" to "Son 3'e 3 zaferi")
+                            .forEach { (kind, label) ->
+                                Stat(label, if (battles == null) "yükleniyor / alınamadı"
+                                else whenText(battles.firstOrNull { it.win == kind }?.time))
+                            }
+                        Stat("Ranked: bu sezonun en yükseği", p.seasonRank)
+                        Stat("Ranked: tüm zamanların en yükseği", p.bestRank)
                         Stat("Maks. kazanma serisi", p.maxStreak?.toString())
-                        Stat("Rekor puanı", p.recordPoints?.toString())
                         val max = p.brawlers.maxByOrNull { it.trophies }
                         val min = p.brawlers.minByOrNull { it.trophies }
-                        if (max != null) Stat("En çok kupalı", "${max.name} · ${max.trophies}")
-                        if (min != null) Stat("En az kupalı", "${min.name} · ${min.trophies}")
+                        listOf("En çok kupalı" to max, "En az kupalı" to min).forEach { (label, b) ->
+                            if (b != null) {
+                                Stat(label, "${b.name} · ${b.trophies}")
+                                Stat("  En yüksek kupası", "${b.highest}")
+                                Stat("  Nadirliği", profiles.rarities[b.id]?.name ?: "bilinmiyor")
+                                Stat("  Son oynama", lastPlayed(profiles.battles, b.id))
+                            }
+                        }
                         TextButton(onClick = { showFields = !showFields }) { Text("API alanları") }
                         if (showFields) Text(p.fields, fontSize = 11.sp, color = Color.Gray)
                         Text("Karakterler: ${p.brawlers.size}/${all.size}", fontWeight = FontWeight.Bold)
@@ -500,17 +647,35 @@ private fun ProfileScreen(vm: MainViewModel, profiles: ProfileViewModel, clubs: 
             confirmButton = { TextButton(onClick = { picked = null }) { Text("Kapat") } },
             title = { Text(brawler.name) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     BrawlerIcon(brawler.id, 72)
+                    Stat("Nadirlik", profiles.rarities[brawler.id]?.name ?: "bilinmiyor")
                     Stat("Kupa", "${brawler.trophies}")
                     Stat("En yüksek", "${brawler.highest}")
                     Stat("Güç", "${brawler.power}")
+                    Items("Aksesuarlar", brawler.gadgets)
+                    Items("Yıldız güçleri", brawler.starPowers)
+                    Items("Eşyalar", brawler.gears)
+                    Items("Hiperşarj", brawler.hypers)
+                    if (brawler.buffies.isNotEmpty()) Items("Buffie", brawler.buffies)
+                    Stat("Son oynama", lastPlayed(profiles.battles, brawler.id))
                     Stat("Kademe", "${brawler.rank}")
                     Stat("Prestij", brawler.prestige?.toString())
                     Stat("Maks. seri", brawler.maxStreak?.toString())
                 }
             },
         )
+    }
+}
+
+private fun lastPlayed(battles: List<Battle>?, id: Int): String =
+    if (battles == null) "yükleniyor / alınamadı" else whenText(battles.firstOrNull { id in it.brawlerIds }?.time)
+
+@Composable
+private fun Items(label: String, values: List<String>) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(label, color = Color.Gray)
+        Text(if (values.isEmpty()) "yok" else values.joinToString(", "), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -535,7 +700,7 @@ fun countryFilter(): Region? {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it; only = false },
-            placeholder = { Text("Search / Ara") },
+            placeholder = { Text("🔍 Bul") },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )

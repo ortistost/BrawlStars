@@ -73,6 +73,7 @@ fun nameSearch(label: String): String {
 fun BrawlerScreen(vm: MainViewModel, profiles: ProfileViewModel, brawler: Brawler) {
     var region by remember { mutableStateOf(GLOBAL) }
     var picking by remember { mutableStateOf(false) }
+    var scan by remember { mutableStateOf(false) }
     var players by remember { mutableStateOf<List<Player>>(emptyList()) }
     var world by remember { mutableStateOf<Player?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -111,6 +112,10 @@ fun BrawlerScreen(vm: MainViewModel, profiles: ProfileViewModel, brawler: Brawle
                 }
             }
         }
+        Button(onClick = { scan = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("🏆 Ülke Gücü ve Ülke Sıralaması")
+        }
+        if (scan) ScanDialog(vm, brawler.name, "brawlers/${brawler.id}") { scan = false }
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Bölge: ${region.en} / ${region.tr} ▾")
         }
